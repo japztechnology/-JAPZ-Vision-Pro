@@ -1,0 +1,4 @@
+Options -Indexes
+DirectoryIndex index.php
+Require all granted
+SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1

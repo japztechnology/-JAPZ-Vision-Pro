@@ -1,0 +1,33 @@
+name: V10 central backend checks
+on:
+  push:
+    branches: [v10-backend]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  php:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PHP and SQLite
+        run: sudo apt-get update && sudo apt-get install -y php-cli php-sqlite3
+      - name: PHP syntax check
+        run: find server -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Account and payment smoke tests
+        run: php server/tests/smoke.php
+      - name: Package portable backend source
+        run: cd server && zip -r ../JAPZ-Vision-Pro-V10-Backend.zip . -x 'var/*' 'vendor/*' 'config.local.php' '.env'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JAPZ-Vision-Pro-V10-Backend
+          path: JAPZ-Vision-Pro-V10-Backend.zip
+      - name: Validate browser demo JavaScript
+        run: |
+          python3 -c "from pathlib import Path; s=Path('docs/index.html').read_text(); Path('/tmp/japz-demo.js').write_text(s.split('<script>',1)[1].split('</script>',1)[0])"
+          node --check /tmp/japz-demo.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JAPZ-Master-Console-Demo
+          path: docs/index.html
+          if-no-files-found: error

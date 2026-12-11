@@ -1,0 +1,11 @@
+{
+  "name": "japztechnology/vision-server",
+  "description": "JAPZ Vision Pro central account service",
+  "require": {
+    "php": ">=8.2",
+    "ext-pdo": "*",
+    "ext-pdo_sqlite": "*",
+    "ext-openssl": "*",
+    "phpmailer/phpmailer": "^6.9"
+  }
+}
