@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
-import json, threading, time, queue, uuid, re, urllib.request, webbrowser
+import json, threading, time, queue, uuid, re, urllib.request, webbrowser, hashlib
 from pathlib import Path
 from urllib.parse import urlsplit
 import tkinter as tk
@@ -15,7 +15,7 @@ import win32crypt
 BG="#101114"; PANEL="#202227"; GOLD="#e8c36a"; WHITE="#f5f5f5"; MUTED="#a5aab4"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="5.0"
+VERSION="6.0"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 def version_tuple(tag):
@@ -35,6 +35,40 @@ def check_release():
     if any(a.get("name")==UPDATE_ASSET and a.get("browser_download_url")==expected for a in data.get("assets",[])):return ("update",tag,expected)
     return ("missing",tag,"")
 
+def read_update_asset(url,limit,output=None):
+    req=urllib.request.Request(url,headers={"User-Agent":"JAPZ-Vision-Pro"})
+    digest=hashlib.sha256()
+    with urllib.request.urlopen(req,timeout=30) as response:
+        final=urlsplit(response.geturl())
+        if final.scheme!="https" or final.hostname not in ("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"):raise ValueError("Unexpected download host")
+        total=0; chunks=[]
+        while True:
+            chunk=response.read(65536)
+            if not chunk:break
+            total+=len(chunk)
+            if total>limit:raise ValueError("Download too large")
+            digest.update(chunk)
+            if output is None:chunks.append(chunk)
+            else:output.write(chunk)
+        if not total:raise ValueError("Empty download")
+    return (b"".join(chunks) if output is None else digest.hexdigest())
+def download_update(tag,url,destination):
+    expected_url="https://github.com/"+REPO+"/releases/download/"+tag+"/"+UPDATE_ASSET
+    if url!=expected_url or version_tuple(tag) is None:raise ValueError("Invalid release URL")
+    sums=read_update_asset(expected_url.rsplit("/",1)[0]+"/SHA256SUMS.txt",65536).decode("ascii")
+    expected=None
+    for line in sums.splitlines():
+        parts=line.split()
+        if len(parts)==2 and parts[1].lstrip("*")==UPDATE_ASSET and re.fullmatch(r"[0-9a-f]{64}",parts[0]):expected=parts[0]
+    if expected is None:raise ValueError("Checksum missing")
+    target=Path(destination);temp=target.with_name(target.name+"."+uuid.uuid4().hex+".part")
+    try:
+        with temp.open("xb") as f:actual=read_update_asset(url,250*1024*1024,f)
+        if actual!=expected:raise ValueError("Checksum mismatch")
+        os.replace(temp,target)
+        return str(target)
+    finally:
+        if temp.exists():temp.unlink()
 def load():
     if not STORE.exists(): return []
     return json.loads(win32crypt.CryptUnprotectData(STORE.read_bytes(),None,None,None,0)[1].decode("utf-8"))
@@ -84,7 +118,7 @@ class App:
         style.map("TButton",background=[("active","#39352a")],foreground=[("active",WHITE)])
         top=tk.Frame(root,bg=BG); top.pack(fill="x",padx=18,pady=10)
         tk.Label(top,text="JAPZ  /  VISION PRO",fg=GOLD,bg=BG,font=("Segoe UI",22,"bold")).pack(side="left")
-        tk.Label(top,text="WINDOWS  •  RTSP SECURITY CENTER  •  V5.0",fg=MUTED,bg=BG,font=("Segoe UI",11)).pack(side="right")
+        tk.Label(top,text="WINDOWS  •  RTSP SECURITY CENTER  •  V6.0",fg=MUTED,bg=BG,font=("Segoe UI",11)).pack(side="right")
         self.body=tk.Frame(root,bg=BG); self.body.pack(fill="both",expand=True,padx=12,pady=(0,12))
         self.sidebar=tk.Frame(self.body,bg=PANEL,width=245); self.sidebar.pack(side="left",fill="y",padx=(0,10)); self.sidebar.pack_propagate(False)
         tk.Label(self.sidebar,text="DEVICE LIBRARY",fg=GOLD,bg=PANEL,font=("Segoe UI",12,"bold")).pack(anchor="w",padx=12,pady=(15,6))
@@ -184,13 +218,26 @@ class App:
     def update_result(self,manual,result):
         status,tag,url=result
         self.checking=False
+        if status=="downloaded":
+            messagebox.showinfo("Download complete","Verified release checksum. Close the old application and open the new EXE:\n"+url+"\nWindows executable is not code-signed. Only run files you trust.");return
+        if status=="download_error":
+            messagebox.showerror("Download failed","Unable to download or verify the release checksum. Try again.");return
         if status=="update":
             dialog=tk.Toplevel(self.root);dialog.title("JAPZ update available");dialog.configure(bg=PANEL);dialog.transient(self.root);dialog.grab_set();dialog.geometry("450x220")
             tk.Label(dialog,text="New version available",font=("Segoe UI",18,"bold"),bg=PANEL,fg=GOLD).pack(pady=(16,8))
-            tk.Label(dialog,text="Installed: "+VERSION+"    Available: "+tag+"\nDownload the new EXE, close this app, then replace it.\nYour saved cameras remain in your Windows profile.",bg=PANEL,fg=WHITE,justify="center").pack(pady=8)
+            tk.Label(dialog,text="Installed: "+VERSION+"    Available: "+tag+"\nDownload and verify the new EXE here, then replace it.\nYour saved cameras remain in your Windows profile.",bg=PANEL,fg=WHITE,justify="center").pack(pady=8)
             row=tk.Frame(dialog,bg=PANEL);row.pack(pady=8)
             def update():
-                webbrowser.open(url);dialog.destroy()
+                dialog.destroy()
+                destination=filedialog.asksaveasfilename(title="Save JAPZ update",defaultextension=".exe",initialfile="JAPZ-Vision-Pro-"+tag+".exe",filetypes=[("Windows executable","*.exe")])
+                if not destination:return
+                if self.checking:return
+                self.checking=True
+                self.footer.config(text="Downloading update and verifying release checksum…")
+                def worker():
+                    try:self.update_queue.put((True,("downloaded",tag,download_update(tag,url,destination))))
+                    except Exception:self.update_queue.put((True,("download_error",tag,"")))
+                threading.Thread(target=worker,daemon=True).start()
             ttk.Button(row,text="Update now",command=update).pack(side="left",padx=6)
             ttk.Button(row,text="Later",command=dialog.destroy).pack(side="left",padx=6)
         elif manual:messagebox.showinfo("JAPZ updates",{"current":"You are using the latest version ("+VERSION+").","missing":"New version exists but Windows download is unavailable.","error":"Unable to check stable releases. Check internet or try again later."}.get(status,"No update available."))

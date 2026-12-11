@@ -18,7 +18,7 @@ final class UpdateChecker {
     static final String ASSET="JAPZ-Vision-Pro-Android.apk";
     static boolean running=false;
     static int[] version(String s){if(!s.matches("[vV]?[0-9]{1,6}(\\.[0-9]{1,6}){0,2}"))return null;String[] p=s.replaceFirst("^[vV]","").split("\\.");int[] a=new int[3];for(int i=0;i<p.length;i++)a[i]=Integer.parseInt(p[i]);return a;}
-    static String installed(MainActivity a){try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception e){return "5.0";}}
+    static String installed(MainActivity a){try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception e){return "6.0";}}
     static boolean newer(int[] a,int[] b){if(a==null||b==null)return false;for(int i=0;i<3;i++){if(a[i]!=b[i])return a[i]>b[i];}return false;}
     static void settings(MainActivity a){SharedPreferences p=a.getSharedPreferences(PREF,0);boolean enabled=p.getBoolean("auto",true);new AlertDialog.Builder(a).setTitle("Application updates").setMessage("Installed version: "+installed(a)+"\nSource: official JAPZ GitHub releases\nAutomatic check: "+(enabled?"On":"Off")+"\nAndroid requires installation confirmation.").setNeutralButton(enabled?"Disable auto":"Enable auto",(x,y)->{p.edit().putBoolean("auto",!enabled).apply();a.toast(!enabled?"Automatic checks enabled":"Automatic checks disabled");}).setNegativeButton("Close",null).setPositiveButton("Check now",(x,y)->check(a,true)).show();}
     static void check(MainActivity a,boolean manual){
@@ -33,7 +33,55 @@ final class UpdateChecker {
             String expected="https://github.com/"+REPO+"/releases/download/"+tag+"/"+ASSET;
             boolean found=false;JSONArray assets=j.getJSONArray("assets");for(int i=0;i<assets.length();i++){JSONObject asset=assets.getJSONObject(i);if(ASSET.equals(asset.optString("name"))&&expected.equals(asset.optString("browser_download_url"))){found=true;break;}}
             final boolean available=found&&newer(v,version(current));
-            a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;if(available){new AlertDialog.Builder(a).setTitle("JAPZ update available").setMessage("Installed: "+current+"\nAvailable: "+tag+"\n\nDownload the new APK and confirm the Android update. Saved cameras remain when the signing key matches.").setNegativeButton("Later",null).setPositiveButton("Update now",(x,y)->{try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(expected)));}catch(Exception e){a.toast("No browser available.");}}).show();}else if(manual)a.toast(newer(v,version(current))?"New version exists but APK is not available.":"You are using the latest version ("+current+").");});
+            a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;if(available){new AlertDialog.Builder(a).setTitle("JAPZ update available").setMessage("Installed: "+current+"\nAvailable: "+tag+"\n\nDownload and verify the APK inside JAPZ Vision Pro, then confirm the Android update. Saved cameras remain when the signing key matches.").setNegativeButton("Later",null).setPositiveButton("Update now",(x,y)->{download(a,expected,tag);}).show();}else if(manual)a.toast(newer(v,version(current))?"New version exists but APK is not available.":"You are using the latest version ("+current+").");});
         }catch(Exception e){if(manual)a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())a.toast("Cannot check stable releases. Check internet or try again later.");});}finally{a.runOnUiThread(()->running=false);}}).start();
+    }
+    static boolean allowedAsset(URL url){
+        String host=url.getHost();
+        return "https".equals(url.getProtocol())&&("github.com".equals(host)||"release-assets.githubusercontent.com".equals(host)||"objects.githubusercontent.com".equals(host));
+    }
+    static java.io.File retrieve(MainActivity a,String address,String tag) throws Exception {
+        java.io.File dir=new java.io.File(a.getCacheDir(),"updates");
+        if(!dir.isDirectory()&&!dir.mkdirs())throw new java.io.IOException("Cannot create update folder.");
+        java.io.File temp=new java.io.File(dir,"pending.apk"),target=new java.io.File(dir,"JAPZ-"+tag+".apk");
+        if(temp.exists())temp.delete();
+        URL url=new URL(address);HttpURLConnection c=null;
+        try{
+            for(int i=0;i<6;i++){
+                if(!allowedAsset(url))throw new java.io.IOException("Unexpected download host.");
+                c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(20000);c.setRequestProperty("User-Agent","JAPZ-Vision-Pro");
+                int code=c.getResponseCode();
+                if(code==200)break;
+                if(code==301||code==302||code==303||code==307||code==308){String next=c.getHeaderField("Location");c.disconnect();c=null;if(next==null)throw new java.io.IOException("Missing redirect.");url=new URL(url,next);}
+                else throw new java.io.IOException("Download failed: HTTP "+code);
+            }
+            if(c==null||c.getResponseCode()!=200)throw new java.io.IOException("Download unavailable.");
+            long size=c.getContentLengthLong();if(size>150L*1024*1024)throw new java.io.IOException("APK too large.");
+            try(InputStream in=c.getInputStream();java.io.FileOutputStream out=new java.io.FileOutputStream(temp)){
+                byte[] buf=new byte[32768];long total=0;int n;
+                while((n=in.read(buf))!=-1){total+=n;if(total>150L*1024*1024)throw new java.io.IOException("APK too large.");out.write(buf,0,n);}
+                if(total==0||(size>=0&&total!=size))throw new java.io.IOException("Incomplete APK.");
+            }
+            android.content.pm.PackageManager pm=a.getPackageManager();
+            int flag=android.content.pm.PackageManager.GET_SIGNATURES;
+            android.content.pm.PackageInfo old=pm.getPackageInfo(a.getPackageName(),flag),next=pm.getPackageArchiveInfo(temp.getAbsolutePath(),flag);
+            if(next==null||!a.getPackageName().equals(next.packageName)||next.versionCode<=old.versionCode||!java.util.Arrays.equals(next.signatures,old.signatures)||old.signatures==null||old.signatures.length==0)throw new java.io.IOException("APK package, version or signing certificate does not match.");
+            if(target.exists()&&!target.delete())throw new java.io.IOException("Cannot replace cached APK.");
+            if(!temp.renameTo(target))throw new java.io.IOException("Cannot save update.");
+            return target;
+        }finally{if(c!=null)c.disconnect();if(temp.exists())temp.delete();}
+    }
+    static void download(MainActivity a,String address,String tag){
+        if(!a.getPackageManager().canRequestPackageInstalls()){
+            new AlertDialog.Builder(a).setTitle("Allow JAPZ updates").setMessage("Android requires permission to install updates from JAPZ Vision Pro. Enable Allow from this source, return to the app, and use Settings > Check for update again.").setNegativeButton("Cancel",null).setPositiveButton("Open settings",(x,y)->{try{a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())));}catch(Exception e){a.toast("Open Android settings to allow this source.");}}).show();
+            return;
+        }
+        a.work("Downloading and verifying signed APK…",()->retrieve(a,address,tag),file->{
+            try{
+                Uri uri=androidx.core.content.FileProvider.getUriForFile(a,a.getPackageName()+".updates",file);
+                Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                a.startActivity(install);
+            }catch(Exception e){a.toast("Cannot open Android installer. Use the official Releases page.");}
+        });
     }
 }

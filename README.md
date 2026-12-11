@@ -1,4 +1,4 @@
-# JAPZ Vision Pro — V5 — Update-enabled edition
+# JAPZ Vision Pro — V6 — Improved update experience
 
 Native Android and Windows local CCTV monitoring, for cameras and recorders you own or are authorized to administer.
 
@@ -23,3 +23,6 @@ Local Windows build: Python 3.12, then `python -m pip install -r desktop/require
 
 ## Compatibility and remaining work
 Use trusted LAN or VPN rather than exposing RTSP directly to the internet. No separate server is required for local viewing. RTSP/ONVIF features vary by device, codecs and firmware. 16 concurrent streams depend on hardware. EZVIZ cloud account login / proprietary QR and serial-number pairing require the official SDK, app key and authorized account. Motion alerts, two-way audio, calendar/time-range search, vendor cloud services and Windows code signing remain pending. Neither preview is certified or tested against physical cameras by CI.
+
+## V6 updates
+Android downloads future APKs inside the app, checks package ID, version code and signing certificate, and hands off to the Android installer with user confirmation. Windows downloads future EXEs to a user-selected file and verifies the published SHA-256 checksum; users close the existing app and manually run/replace the new unsigned EXE. V5 detects V6 but uses its existing browser download flow. Neither platform installs silently. No signing key changes.
