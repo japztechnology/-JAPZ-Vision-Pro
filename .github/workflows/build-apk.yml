@@ -44,7 +44,16 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/japzvision.p12"
+          # Accept whitespace introduced by mobile copy/paste, but reject other corruption.
+          if ! printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/japzvision.p12"; then
+            rm -f "$RUNNER_TEMP/japzvision.p12"
+            echo "::error::JAPZ_ANDROID_KEYSTORE_B64 is not valid Base64. Copy the complete original keystore using a clipboard tool or GitHub CLI, without the terminal prompt."
+            exit 1
+          fi
+          if [[ ! -s "$RUNNER_TEMP/japzvision.p12" ]]; then
+            echo "::error::Decoded signing key is empty."
+            exit 1
+          fi
           echo "JAPZ_KEYSTORE_PATH=$RUNNER_TEMP/japzvision.p12" >> "$GITHUB_ENV"
       - name: Validate permanent signing key before compiling
         shell: bash
