@@ -18,7 +18,7 @@ final class UpdateChecker {
     static final String ASSET="JAPZ-Vision-Pro-Android.apk";
     static boolean running=false;
     static int[] version(String s){if(!s.matches("[vV]?[0-9]{1,6}(\\.[0-9]{1,6}){0,2}"))return null;String[] p=s.replaceFirst("^[vV]","").split("\\.");int[] a=new int[3];for(int i=0;i<p.length;i++)a[i]=Integer.parseInt(p[i]);return a;}
-    static String installed(MainActivity a){try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception e){return "6.0";}}
+    static String installed(MainActivity a){try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception e){return "7.0";}}
     static boolean newer(int[] a,int[] b){if(a==null||b==null)return false;for(int i=0;i<3;i++){if(a[i]!=b[i])return a[i]>b[i];}return false;}
     static void settings(MainActivity a){SharedPreferences p=a.getSharedPreferences(PREF,0);boolean enabled=p.getBoolean("auto",true);new AlertDialog.Builder(a).setTitle("Application updates").setMessage("Installed version: "+installed(a)+"\nSource: official JAPZ GitHub releases\nAutomatic check: "+(enabled?"On":"Off")+"\nAndroid requires installation confirmation.").setNeutralButton(enabled?"Disable auto":"Enable auto",(x,y)->{p.edit().putBoolean("auto",!enabled).apply();a.toast(!enabled?"Automatic checks enabled":"Automatic checks disabled");}).setNegativeButton("Close",null).setPositiveButton("Check now",(x,y)->check(a,true)).show();}
     static void check(MainActivity a,boolean manual){

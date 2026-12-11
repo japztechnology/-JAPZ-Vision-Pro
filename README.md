@@ -1,4 +1,4 @@
-# JAPZ Vision Pro — V6 — Improved update experience
+# JAPZ Vision Pro — V7 local security dashboard
 
 Native Android and Windows local CCTV monitoring, for cameras and recorders you own or are authorized to administer.
 
@@ -26,3 +26,6 @@ Use trusted LAN or VPN rather than exposing RTSP directly to the internet. No se
 
 ## V6 updates
 Android downloads future APKs inside the app, checks package ID, version code and signing certificate, and hands off to the Android installer with user confirmation. Windows downloads future EXEs to a user-selected file and verifies the published SHA-256 checksum; users close the existing app and manually run/replace the new unsigned EXE. V5 detects V6 but uses its existing browser download flow. Neither platform installs silently. No signing key changes.
+
+## V7 Android dashboard
+New Devices / Events / Account tabs, gold-and-black design, search and add-device actions, live/multi-screen/playback shortcuts, camera list and ONVIF storage-device grouping, local display name and security/help settings. Events are local in-memory stream and connection activity (not motion alerts). My album opens the Android image picker for saved snapshots. Storage-device cards represent imported ONVIF endpoints and stream profiles, not confirmed recorder storage capacity. No cloud account, subscription, or vendor cloud support is introduced. Windows retains its V6 feature set and receives the matching version for the release updater.
