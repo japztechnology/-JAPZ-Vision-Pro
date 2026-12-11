@@ -1,0 +1,2 @@
+# Defense in depth. Configure Apache DocumentRoot to server/public ONLY.
+Require all denied

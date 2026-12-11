@@ -1,0 +1,5 @@
+/vendor/
+/var/
+/config.local.php
+/.env
+/composer.phar
