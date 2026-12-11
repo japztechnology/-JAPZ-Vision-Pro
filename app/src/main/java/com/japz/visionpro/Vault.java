@@ -16,7 +16,7 @@ final class Vault {
     private final Context context;
     private final String slot;
     Vault(Context c) { this(c,"devices"); }
-    Vault(Context c,String slot) { context = c; this.slot=slot; }
+    Vault(Context c,String slot) { context = c; if(CentralSession.current==null)throw new IllegalStateException("Central account required");this.slot=CentralSession.current.scope+"_"+slot; }
     private SecretKey key() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
         if (!ks.containsAlias(ALIAS)) {
