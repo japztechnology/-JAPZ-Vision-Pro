@@ -1,0 +1,54 @@
+package com.japz.visionpro;
+
+import android.net.Uri;
+import android.util.Base64;
+import org.w3c.dom.*;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.time.Instant;
+import java.util.*;
+
+/** ONVIF Media1, Recording, Replay and PTZ client for authorized devices. */
+final class Onvif {
+    static final String DEV="http://www.onvif.org/ver10/device/wsdl", MEDIA="http://www.onvif.org/ver10/media/wsdl", REC="http://www.onvif.org/ver10/recording/wsdl", REPLAY="http://www.onvif.org/ver10/replay/wsdl";
+    static final String PTZ="http://www.onvif.org/ver20/ptz/wsdl";
+    static final String SETUP="<tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport>";
+    static class Entry { final String name,token; Entry(String n,String t){name=n;token=t;} }
+    final URL endpoint; final String user,pass;
+    final Map<String,URL> services=new HashMap<>();
+    Onvif(String address,String user,String pass) throws Exception {
+        endpoint=new URL(address); if(!Arrays.asList("http","https").contains(endpoint.getProtocol())||endpoint.getHost().isEmpty()||endpoint.getUserInfo()!=null||endpoint.getRef()!=null)throw new IOException("Enter a valid HTTP(S) ONVIF service URL without credentials.");this.user=user;this.pass=pass;
+    }
+    static String esc(String s){return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;");}
+    static Document parse(byte[] bytes) throws Exception {
+        String xml=new String(bytes,StandardCharsets.UTF_8);if(xml.contains("\u0000")||xml.toUpperCase(Locale.ROOT).contains("<!DOCTYPE")||xml.toUpperCase(Locale.ROOT).contains("<!ENTITY"))throw new IOException("Unsafe XML response");
+        DocumentBuilderFactory f=DocumentBuilderFactory.newInstance();f.setNamespaceAware(true);f.setExpandEntityReferences(false);
+        try{f.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);}catch(Exception ignored){}
+        javax.xml.parsers.DocumentBuilder builder=f.newDocumentBuilder();builder.setEntityResolver((a,b)->{throw new org.xml.sax.SAXException("External XML entity blocked");});return builder.parse(new ByteArrayInputStream(bytes));
+    }
+    static NodeList nodes(Node n,String name){return n instanceof Document?((Document)n).getElementsByTagNameNS("*",name):((Element)n).getElementsByTagNameNS("*",name);}
+    static String first(Node n,String name){NodeList l=nodes(n,name);return l.getLength()==0?"":l.item(0).getTextContent().trim();}
+    static String b64(byte[] b){return Base64.encodeToString(b,Base64.NO_WRAP);}
+    String security() throws Exception {if(user.isEmpty())return "";byte[] nonce=new byte[20];new SecureRandom().nextBytes(nonce);String created=Instant.now().toString();MessageDigest sha=MessageDigest.getInstance("SHA-1");sha.update(nonce);sha.update(created.getBytes(StandardCharsets.UTF_8));sha.update(pass.getBytes(StandardCharsets.UTF_8));return "<wsse:Security><wsse:UsernameToken><wsse:Username>"+esc(user)+"</wsse:Username><wsse:Password Type='http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest'>"+b64(sha.digest())+"</wsse:Password><wsse:Nonce EncodingType='http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary'>"+b64(nonce)+"</wsse:Nonce><wsu:Created>"+created+"</wsu:Created></wsse:UsernameToken></wsse:Security>";}
+    Document call(URL url,String ns,String action,String inside) throws Exception {
+        String envelope="<s:Envelope xmlns:s='http://www.w3.org/2003/05/soap-envelope' xmlns:m='"+ns+"' xmlns:tt='http://www.onvif.org/ver10/schema' xmlns:wsse='http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd' xmlns:wsu='http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd'><s:Header>"+security()+"</s:Header><s:Body><m:"+action+">"+inside+"</m:"+action+"></s:Body></s:Envelope>";
+        HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(4500);c.setReadTimeout(6500);c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/soap+xml; charset=utf-8; action=\""+ns+"/"+action+"\"");byte[] body=envelope.getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(body.length);
+        try{try(OutputStream o=c.getOutputStream()){o.write(body);}int status=c.getResponseCode();if(status<200||status>=300)throw new IOException("ONVIF HTTP "+status+" (check ONVIF login, service and camera clock)");try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>2_000_000)throw new IOException("ONVIF response too large");out.write(buf,0,n);}Document d=parse(out.toByteArray());if(nodes(d,"Fault").getLength()>0)throw new IOException("ONVIF rejected "+action+" (check permissions / support)");return d;}}finally{c.disconnect();}
+    }
+    URL safeService(String raw) throws Exception {URL u=new URL(endpoint,raw);if(!u.getHost().equalsIgnoreCase(endpoint.getHost())||!Arrays.asList("http","https").contains(u.getProtocol())||u.getUserInfo()!=null||("https".equals(endpoint.getProtocol())&&!"https".equals(u.getProtocol())))throw new IOException("Device returned a different or insecure service host; use its correct address.");return u;}
+    void connect() throws Exception {Document d=call(endpoint,DEV,"GetServices","<m:IncludeCapability>false</m:IncludeCapability>");NodeList list=nodes(d,"Service");for(int i=0;i<list.getLength();i++){Node n=list.item(i);String ns=first(n,"Namespace"),addr=first(n,"XAddr");if(Arrays.asList(MEDIA,REC,REPLAY,PTZ).contains(ns)&&!addr.isEmpty()){try{services.put(ns,safeService(addr));}catch(Exception ignored){}}}}
+    URL service(String ns) throws Exception {URL u=services.get(ns);if(u==null)throw new IOException("Required ONVIF service not advertised by this device.");return u;}
+    List<Entry> profiles() throws Exception {Document d=call(service(MEDIA),MEDIA,"GetProfiles","");List<Entry> result=new ArrayList<>();NodeList l=nodes(d,"Profiles");for(int i=0;i<l.getLength()&&result.size()<128;i++){Element e=(Element)l.item(i);String t=e.getAttribute("token"),n=first(e,"Name");if(!t.isEmpty())result.add(new Entry(n.isEmpty()?"Profile "+(i+1):n,t));}return result;}
+    String stream(Entry e) throws Exception {Document d=call(service(MEDIA),MEDIA,"GetStreamUri","<m:StreamSetup>"+SETUP+"</m:StreamSetup><m:ProfileToken>"+esc(e.token)+"</m:ProfileToken>");return authenticated(first(d,"Uri"));}
+    List<Entry> recordings() throws Exception {Document d=call(service(REC),REC,"GetRecordings","");NodeList l=nodes(d,"RecordingItem");List<Entry> result=new ArrayList<>();for(int i=0;i<l.getLength()&&result.size()<128;i++){Node n=l.item(i);String t=first(n,"RecordingToken"),name=first(n,"Name");if(name.isEmpty())name=first(n,"Content");if(!t.isEmpty())result.add(new Entry(name.isEmpty()?"Recording "+(i+1):name,t));}return result;}
+    String replay(Entry e) throws Exception {return authenticated(first(call(service(REPLAY),REPLAY,"GetReplayUri","<m:StreamSetup>"+SETUP+"</m:StreamSetup><m:RecordingToken>"+esc(e.token)+"</m:RecordingToken>"),"Uri"));}
+    String authenticated(String raw) throws Exception {Uri u=Uri.parse(raw);if(!"rtsp".equalsIgnoreCase(u.getScheme())||u.getHost()==null||!u.getHost().equalsIgnoreCase(endpoint.getHost())||u.getUserInfo()!=null||u.getFragment()!=null)throw new IOException("Recorder returned unsupported stream address or different host.");return user.isEmpty()?u.toString():u.buildUpon().encodedAuthority(Uri.encode(user)+":"+Uri.encode(pass)+"@"+u.getEncodedAuthority()).build().toString();}
+    void nudge(String token,float x,float y,float z) throws Exception {String translation=z!=0?"<tt:Zoom x='"+z+"'/>":"<tt:PanTilt x='"+x+"' y='"+y+"'/>";call(service(PTZ),PTZ,"RelativeMove","<m:ProfileToken>"+esc(token)+"</m:ProfileToken><m:Translation>"+translation+"</m:Translation>");}
+    static List<String> discover() throws Exception {
+        String msg="<s:Envelope xmlns:s='http://www.w3.org/2003/05/soap-envelope' xmlns:a='http://schemas.xmlsoap.org/ws/2004/08/addressing' xmlns:d='http://schemas.xmlsoap.org/ws/2005/04/discovery' xmlns:dn='http://www.onvif.org/ver10/network/wsdl'><s:Header><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID><a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To><a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action></s:Header><s:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></s:Body></s:Envelope>";
+        Set<String> result=new LinkedHashSet<>();byte[] data=msg.getBytes(StandardCharsets.UTF_8);try(MulticastSocket socket=new MulticastSocket()){socket.setTimeToLive(1);socket.setSoTimeout(500);DatagramPacket probe=new DatagramPacket(data,data.length,InetAddress.getByName("239.255.255.250"),3702);socket.send(probe);socket.send(probe);long deadline=android.os.SystemClock.elapsedRealtime()+4500;while(android.os.SystemClock.elapsedRealtime()<deadline&&result.size()<64){byte[] buf=new byte[32768];DatagramPacket response=new DatagramPacket(buf,buf.length);try{socket.receive(response);Document d=parse(Arrays.copyOf(buf,response.getLength()));NodeList l=nodes(d,"XAddrs");for(int i=0;i<l.getLength();i++)for(String a:l.item(i).getTextContent().trim().split("\\s+")){try{URL u=new URL(a);if(Arrays.asList("http","https").contains(u.getProtocol())&&u.getUserInfo()==null&&u.getRef()==null)result.add(a);}catch(Exception ignored){}}}catch(SocketTimeoutException ignored){}catch(Exception ignored){}}}return new ArrayList<>(result);
+    }
+}
