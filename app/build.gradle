@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.japz.visionpro'
     compileSdk 35
-    defaultConfig { applicationId 'com.japz.visionpro.enterprise'; minSdk 26; targetSdk 35; versionCode 10; versionName '10.0' }
+    defaultConfig { applicationId 'com.japz.visionpro'; minSdk 26; targetSdk 35; versionCode 11; versionName '10.1' }
     signingConfigs {
         release {
             if (System.getenv('JAPZ_KEYSTORE_PATH')) {

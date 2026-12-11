@@ -81,16 +81,16 @@ jobs:
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
-          cp "$APK" JAPZ-Vision-Pro-Enterprise-Android.apk
+          cp "$APK" JAPZ-Vision-Pro-Android.apk
           MASTER=master/build/outputs/apk/release/master-release.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$MASTER"
           cp "$MASTER" JAPZ-Master-Console-Android.apk
           sha256sum JAPZ-*.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-V10-Signed-APKs
+          name: JAPZ-V10.1-Signed-APKs
           path: |
-            JAPZ-Vision-Pro-Enterprise-Android.apk
+            JAPZ-Vision-Pro-Android.apk
             JAPZ-Master-Console-Android.apk
             SHA256SUMS.txt
           if-no-files-found: error
