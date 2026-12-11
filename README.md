@@ -1,4 +1,4 @@
-# JAPZ Vision Pro — V4 Preview
+# JAPZ Vision Pro — V5 — Update-enabled edition
 
 Native Android and Windows local CCTV monitoring, for cameras and recorders you own or are authorized to administer.
 
@@ -8,7 +8,7 @@ Native Android and Windows local CCTV monitoring, for cameras and recorders you 
 - ONVIF discovery, profile import, compatible PTZ and experimental recording replay.
 - Session-based last stream status and explicit RTSP port reachability check (not proof of authentication or video).
 - Encrypted device storage using Android Keystore.
-- Configurable stable release checker defaults to this repository; preview builds are listed separately in Releases.
+- Startup update check against this repository, installed/available versions, Update now / Later and manual check. Opens the official APK download; Android requires installation confirmation.
 
 ## Windows preview
 - Portable native Windows executable (no WAMP or emulator).
@@ -17,9 +17,9 @@ Native Android and Windows local CCTV monitoring, for cameras and recorders you 
 - Video only; ONVIF discovery, PTZ, audio and advanced playback are not yet included in the desktop client.
 
 ## Installation and build
-Open Actions for build artifacts, or Releases for preview downloads. Android is signed with the CI debug key, which can differ between builds. Do not uninstall a previously installed version unless you accept losing its locally saved camera credentials. Production upgrades require a persistent private release signing key, not a key committed to this public repository. The Windows binary is unsigned and portable, not an installer.
+Open Actions for builds or Releases for downloads. V5 requires a permanent private Android signing key stored in GitHub Actions secrets; no debug-key fallback is allowed. The previous V3/V4 debug key cannot be recovered from an APK, so first installation of the permanently signed edition may require removing the old app (record camera settings first). Windows startup and manual update checks open the official EXE download, then close the old app and replace the EXE. Windows DPAPI settings remain in the same user profile. The EXE is unsigned and portable. See SIGNING.md.
 
 Local Windows build: Python 3.12, then `python -m pip install -r desktop/requirements.txt` and `python desktop/main.py`.
 
 ## Compatibility and remaining work
-Use trusted LAN or VPN rather than exposing RTSP directly to the internet. No separate server is required for local viewing. RTSP/ONVIF features vary by device, codecs and firmware. 16 concurrent streams depend on hardware. EZVIZ cloud account login / proprietary QR and serial-number pairing require the official SDK, app key and authorized account. Motion alerts, two-way audio, calendar/time-range search, vendor cloud services and production signing remain pending. Neither preview is certified or tested against physical cameras by CI.
+Use trusted LAN or VPN rather than exposing RTSP directly to the internet. No separate server is required for local viewing. RTSP/ONVIF features vary by device, codecs and firmware. 16 concurrent streams depend on hardware. EZVIZ cloud account login / proprietary QR and serial-number pairing require the official SDK, app key and authorized account. Motion alerts, two-way audio, calendar/time-range search, vendor cloud services and Windows code signing remain pending. Neither preview is certified or tested against physical cameras by CI.

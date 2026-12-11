@@ -1,4 +1,4 @@
-name: Build JAPZ Vision Pro Android and Windows
+name: Build and publish JAPZ Vision Pro
 on:
   workflow_dispatch:
   push:
@@ -33,14 +33,36 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle --no-daemon :app:assembleDebug
-      - name: Name Android preview APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk JAPZ-Vision-Pro-V4-Android.apk
+      - name: Load permanent Android signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.JAPZ_ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.JAPZ_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Configure the permanent Android signing secrets before publishing APKs."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/japzvision.p12"
+          echo "JAPZ_KEYSTORE_PATH=$RUNNER_TEMP/japzvision.p12" >> "$GITHUB_ENV"
+      - name: Build signed Android release
+        env:
+          JAPZ_KEYSTORE_PASSWORD: ${{ secrets.JAPZ_ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Verify APK signature and name package
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          cp "$APK" JAPZ-Vision-Pro-Android.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-V4-APK
-          path: JAPZ-Vision-Pro-V4-Android.apk
+          name: JAPZ-Vision-Pro-Android
+          path: JAPZ-Vision-Pro-Android.apk
           if-no-files-found: error
+      - name: Remove signing key from runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/japzvision.p12"
   windows:
     runs-on: windows-2022
     steps:
@@ -53,34 +75,40 @@ jobs:
       - name: Validate Python source
         run: python -m py_compile desktop/main.py
       - name: Package Windows executable
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name JAPZ-Vision-Pro-V4-Windows --collect-binaries cv2 --hidden-import win32crypt desktop/main.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name JAPZ-Vision-Pro-Windows --collect-binaries cv2 --hidden-import win32crypt desktop/main.py
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-V4-Windows
-          path: dist/JAPZ-Vision-Pro-V4-Windows.exe
+          name: JAPZ-Vision-Pro-Windows
+          path: dist/JAPZ-Vision-Pro-Windows.exe
           if-no-files-found: error
-  preview:
+  release:
     needs: [android, windows]
-    if: ${{ always() && needs.android.result == 'success' && !cancelled() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-V4-APK
+          name: JAPZ-Vision-Pro-Android
           path: release
       - uses: actions/download-artifact@v4
-        if: ${{ needs.windows.result == 'success' }}
         with:
-          name: JAPZ-Vision-Pro-V4-Windows
+          name: JAPZ-Vision-Pro-Windows
           path: release
-      - name: Publish test downloads
+      - name: Publish versioned release (never overwrite)
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          VERSION=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          grep -Fx "VERSION=\"$VERSION\"" desktop/main.py
+          TAG="v$VERSION"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version already released. Increment versionCode and both version strings for the next release."
+            exit 0
+          fi
           cd release
-          sha256sum *.apk *.exe 2>/dev/null > SHA256SUMS.txt || test -s SHA256SUMS.txt
-          tag="v4.0-preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          gh release create "$tag" ./* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro V4 Preview ($GITHUB_RUN_ID)" --prerelease --notes "Testing builds only. Android uses a debug signing key and may not upgrade previous builds. Windows is a portable, unsigned video-only preview. EZVIZ cloud pairing and advanced recorder features remain pending. Use only authorized cameras."
+          sha256sum *.apk *.exe > SHA256SUMS.txt
+          gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro $VERSION" --notes "Signed Android APK and unsigned portable Windows executable. Android V3/V4 debug installations may require one-time removal; preserve camera connection details first. Subsequent Android releases must use the same permanent key. Windows updates require user confirmation and replacement. Physical camera compatibility has not been verified by CI."

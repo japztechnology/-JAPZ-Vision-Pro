@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
-import json, threading, time, queue, uuid
+import json, threading, time, queue, uuid, re, urllib.request, webbrowser
 from pathlib import Path
 from urllib.parse import urlsplit
 import tkinter as tk
@@ -15,6 +15,26 @@ import win32crypt
 BG="#101114"; PANEL="#202227"; GOLD="#e8c36a"; WHITE="#f5f5f5"; MUTED="#a5aab4"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
+VERSION="5.0"
+REPO="japztechnology/-JAPZ-Vision-Pro"
+UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
+def version_tuple(tag):
+    if not re.fullmatch(r"v?[0-9]{1,6}(\.[0-9]{1,6}){0,2}",tag):return None
+    parts=[int(x) for x in tag.lstrip("v").split(".")]
+    return tuple(parts+[0]*(3-len(parts)))
+def check_release():
+    req=urllib.request.Request("https://api.github.com/repos/"+REPO+"/releases/latest",headers={"User-Agent":"JAPZ-Vision-Pro","Accept":"application/vnd.github+json"})
+    with urllib.request.urlopen(req,timeout=8) as response:
+        if response.geturl()!="https://api.github.com/repos/"+REPO+"/releases/latest":raise ValueError("Unexpected URL")
+        raw=response.read(1048577)
+    if len(raw)>1048576:raise ValueError("Response too large")
+    data=json.loads(raw);tag=data["tag_name"];v=version_tuple(tag)
+    if v is None or data.get("draft") or data.get("prerelease"):raise ValueError("Not a stable release")
+    if v<=version_tuple(VERSION):return ("current",tag,"")
+    expected="https://github.com/"+REPO+"/releases/download/"+tag+"/"+UPDATE_ASSET
+    if any(a.get("name")==UPDATE_ASSET and a.get("browser_download_url")==expected for a in data.get("assets",[])):return ("update",tag,expected)
+    return ("missing",tag,"")
+
 def load():
     if not STORE.exists(): return []
     return json.loads(win32crypt.CryptUnprotectData(STORE.read_bytes(),None,None,None,0)[1].decode("utf-8"))
@@ -55,16 +75,16 @@ class Stream:
             self.stop.wait(3)
 class App:
     def __init__(self,root):
-        self.root=root; root.title("JAPZ Vision Pro • Windows Preview"); root.geometry("1240x780"); root.minsize(850,520); root.configure(bg=BG)
+        self.root=root; root.title("JAPZ Vision Pro • Windows "+VERSION); root.geometry("1240x780"); root.minsize(850,520); root.configure(bg=BG)
         self.devices=[]; self.storage_ok=True
         try: self.devices=load()
         except Exception: self.storage_ok=False; messagebox.showerror("Secure storage","Could not read encrypted devices. No data will be overwritten.")
-        self.workers=[]; self.tiles=[]; self.page=0; self.count=4; self.full=False
+        self.workers=[]; self.tiles=[]; self.page=0; self.count=4; self.full=False; self.update_queue=queue.Queue(); self.checking=False
         style=ttk.Style(); style.theme_use("clam"); style.configure("TButton",padding=7,background=PANEL,foreground=GOLD)
         style.map("TButton",background=[("active","#39352a")],foreground=[("active",WHITE)])
         top=tk.Frame(root,bg=BG); top.pack(fill="x",padx=18,pady=10)
         tk.Label(top,text="JAPZ  /  VISION PRO",fg=GOLD,bg=BG,font=("Segoe UI",22,"bold")).pack(side="left")
-        tk.Label(top,text="WINDOWS  •  RTSP SECURITY CENTER",fg=MUTED,bg=BG,font=("Segoe UI",11)).pack(side="right")
+        tk.Label(top,text="WINDOWS  •  RTSP SECURITY CENTER  •  V5.0",fg=MUTED,bg=BG,font=("Segoe UI",11)).pack(side="right")
         self.body=tk.Frame(root,bg=BG); self.body.pack(fill="both",expand=True,padx=12,pady=(0,12))
         self.sidebar=tk.Frame(self.body,bg=PANEL,width=245); self.sidebar.pack(side="left",fill="y",padx=(0,10)); self.sidebar.pack_propagate(False)
         tk.Label(self.sidebar,text="DEVICE LIBRARY",fg=GOLD,bg=PANEL,font=("Segoe UI",12,"bold")).pack(anchor="w",padx=12,pady=(15,6))
@@ -75,11 +95,11 @@ class App:
         self.right=tk.Frame(self.body,bg=BG); self.right.pack(side="left",fill="both",expand=True)
         bar=tk.Frame(self.right,bg=BG);bar.pack(fill="x",pady=(0,8))
         for n in [1,4,9,16]: ttk.Button(bar,text=str(n)+" CH",command=lambda n=n:self.layout(n)).pack(side="left",padx=3)
-        for label,fn in [("Previous",lambda:self.shift(-1)),("Next",lambda:self.shift(1)),("Reconnect",self.start_grid),("Stop",self.stop),("Full screen",self.toggle)]:
+        for label,fn in [("Previous",lambda:self.shift(-1)),("Next",lambda:self.shift(1)),("Reconnect",self.start_grid),("Stop",self.stop),("Full screen",self.toggle),("Updates",lambda:self.check_updates(True))]:
             ttk.Button(bar,text=label,command=fn).pack(side="left",padx=3)
         self.grid=tk.Frame(self.right,bg=BG);self.grid.pack(fill="both",expand=True)
-        self.footer=tk.Label(self.right,text="Local network / trusted VPN • Video only • V4 preview",bg=BG,fg=MUTED);self.footer.pack(fill="x",pady=6)
-        self.refresh();self.start_grid();root.after(70,self.tick);root.protocol("WM_DELETE_WINDOW",self.close);root.bind("<Escape>",lambda _:self.escape())
+        self.footer=tk.Label(self.right,text="Local network / trusted VPN • Video only • V5.0",bg=BG,fg=MUTED);self.footer.pack(fill="x",pady=6)
+        self.refresh();self.start_grid();root.after(70,self.tick);root.protocol("WM_DELETE_WINDOW",self.close);root.bind("<Escape>",lambda _:self.escape());root.after(900,lambda:self.check_updates(False))
     def refresh(self):
         self.filtered=[];self.listbox.delete(0,"end");q=self.search.get().strip().casefold()
         for i,d in enumerate(self.devices):
@@ -146,7 +166,7 @@ class App:
             image=tk.Label(panel,bg="#090a0b");image.pack(fill="both",expand=True);status=tk.Label(panel,text="Connecting",bg=PANEL,fg=MUTED);status.pack(side="bottom",anchor="w")
             w=Stream(d.get("sub") or d["url"] if self.count>1 else d["url"]);self.workers.append(w);self.tiles.append((w,image,status))
             image.bind("<Button-3>",lambda _,w=w:self.snapshot(w))
-        self.footer.config(text="Right-click a live image to save a snapshot  •  Video only  •  Use authorized cameras")
+        self.footer.config(text="Right-click a live image to save a snapshot  •  Video only  •  Use authorized cameras  •  V"+VERSION)
     def snapshot(self,w):
         frame=w.latest
         if frame is None:messagebox.showinfo("Snapshot","No frame available.");return
@@ -154,7 +174,30 @@ class App:
         if path:
             try:Image.fromarray(frame).save(path)
             except Exception:messagebox.showerror("Snapshot","Unable to save image.")
+    def check_updates(self,manual=False):
+        if self.checking:return
+        self.checking=True
+        def worker():
+            try:self.update_queue.put((manual,check_release()))
+            except Exception:self.update_queue.put((manual,("error","","")))
+        threading.Thread(target=worker,daemon=True).start()
+    def update_result(self,manual,result):
+        status,tag,url=result
+        self.checking=False
+        if status=="update":
+            dialog=tk.Toplevel(self.root);dialog.title("JAPZ update available");dialog.configure(bg=PANEL);dialog.transient(self.root);dialog.grab_set();dialog.geometry("450x220")
+            tk.Label(dialog,text="New version available",font=("Segoe UI",18,"bold"),bg=PANEL,fg=GOLD).pack(pady=(16,8))
+            tk.Label(dialog,text="Installed: "+VERSION+"    Available: "+tag+"\nDownload the new EXE, close this app, then replace it.\nYour saved cameras remain in your Windows profile.",bg=PANEL,fg=WHITE,justify="center").pack(pady=8)
+            row=tk.Frame(dialog,bg=PANEL);row.pack(pady=8)
+            def update():
+                webbrowser.open(url);dialog.destroy()
+            ttk.Button(row,text="Update now",command=update).pack(side="left",padx=6)
+            ttk.Button(row,text="Later",command=dialog.destroy).pack(side="left",padx=6)
+        elif manual:messagebox.showinfo("JAPZ updates",{"current":"You are using the latest version ("+VERSION+").","missing":"New version exists but Windows download is unavailable.","error":"Unable to check stable releases. Check internet or try again later."}.get(status,"No update available."))
     def tick(self):
+        try:
+            manual,result=self.update_queue.get_nowait();self.update_result(manual,result)
+        except queue.Empty:pass
         for w,label,status in self.tiles:
             status.config(text=w.status,fg="#78d7a6" if w.status=="Live" else MUTED)
             try:
