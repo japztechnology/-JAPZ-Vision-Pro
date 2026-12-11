@@ -46,6 +46,24 @@ jobs:
           umask 077
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/japzvision.p12"
           echo "JAPZ_KEYSTORE_PATH=$RUNNER_TEMP/japzvision.p12" >> "$GITHUB_ENV"
+      - name: Validate permanent signing key before compiling
+        shell: bash
+        env:
+          JAPZ_KEYSTORE_PASSWORD: ${{ secrets.JAPZ_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if ! keytool -list -storetype PKCS12 -keystore "$JAPZ_KEYSTORE_PATH" -storepass:env JAPZ_KEYSTORE_PASSWORD >/dev/null; then
+            echo "::error::Cannot open PKCS12 keystore. Verify the complete Base64 secret and its original password."
+            exit 1
+          fi
+          if ! keytool -list -alias japzvision -storetype PKCS12 -keystore "$JAPZ_KEYSTORE_PATH" -storepass:env JAPZ_KEYSTORE_PASSWORD >/dev/null; then
+            echo "::error::Keystore opens, but alias japzvision is missing."
+            exit 1
+          fi
+          if ! keytool -certreq -alias japzvision -storetype PKCS12 -keystore "$JAPZ_KEYSTORE_PATH" -storepass:env JAPZ_KEYSTORE_PASSWORD -keypass:env JAPZ_KEYSTORE_PASSWORD -file /dev/null; then
+            echo "::error::Cannot access the private signing key using the configured password."
+            exit 1
+          fi
+          echo "PKCS12 keystore, alias and private key verified."
       - name: Build signed Android release
         env:
           JAPZ_KEYSTORE_PASSWORD: ${{ secrets.JAPZ_ANDROID_KEYSTORE_PASSWORD }}

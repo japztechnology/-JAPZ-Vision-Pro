@@ -6,6 +6,7 @@ android {
     signingConfigs {
         release {
             if (System.getenv('JAPZ_KEYSTORE_PATH')) {
+                storeType 'PKCS12'
                 storeFile file(System.getenv('JAPZ_KEYSTORE_PATH'))
                 storePassword System.getenv('JAPZ_KEYSTORE_PASSWORD')
                 keyAlias 'japzvision'
