@@ -15,7 +15,7 @@ import win32crypt
 BG="#101114"; PANEL="#202227"; GOLD="#e8c36a"; WHITE="#f5f5f5"; MUTED="#a5aab4"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="7.0"
+VERSION="8.0"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 def version_tuple(tag):
@@ -118,7 +118,7 @@ class App:
         style.map("TButton",background=[("active","#39352a")],foreground=[("active",WHITE)])
         top=tk.Frame(root,bg=BG); top.pack(fill="x",padx=18,pady=10)
         tk.Label(top,text="JAPZ  /  VISION PRO",fg=GOLD,bg=BG,font=("Segoe UI",22,"bold")).pack(side="left")
-        tk.Label(top,text="WINDOWS  •  RTSP SECURITY CENTER  •  V7.0",fg=MUTED,bg=BG,font=("Segoe UI",11)).pack(side="right")
+        tk.Label(top,text="WINDOWS  •  RTSP SECURITY CENTER  •  V8.0",fg=MUTED,bg=BG,font=("Segoe UI",11)).pack(side="right")
         self.body=tk.Frame(root,bg=BG); self.body.pack(fill="both",expand=True,padx=12,pady=(0,12))
         self.sidebar=tk.Frame(self.body,bg=PANEL,width=245); self.sidebar.pack(side="left",fill="y",padx=(0,10)); self.sidebar.pack_propagate(False)
         tk.Label(self.sidebar,text="DEVICE LIBRARY",fg=GOLD,bg=PANEL,font=("Segoe UI",12,"bold")).pack(anchor="w",padx=12,pady=(15,6))
