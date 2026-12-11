@@ -36,6 +36,11 @@ function db(): PDO {
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
     INSERT OR IGNORE INTO settings(key,value) VALUES('payments_enabled','0');
     ");
+    $columns=$db->query('PRAGMA table_info(users)')->fetchAll();
+    if(!in_array('deleted_at',array_column($columns,'name'),true)){
+        try{$db->exec('ALTER TABLE users ADD COLUMN deleted_at INTEGER');}
+        catch(PDOException $e){if(!in_array('deleted_at',array_column($db->query('PRAGMA table_info(users)')->fetchAll(),'name'),true))throw $e;}
+    }
     return $db;
 }
 function query(string $sql,array $args=[]): PDOStatement {$s=db()->prepare($sql);$s->execute($args);return $s;}
@@ -146,4 +151,21 @@ function request_refund(array $u,int $id): void {
     $s=query("UPDATE payment_requests SET status='refund_requested' WHERE id=? AND user_id=? AND status='approved'",[$id,$u['id']]);
     if($s->rowCount()!==1)throw new DomainException('No eligible payment found.');
     audit((int)$u['id'],'Refund requested','#'.$id);
+}
+
+function edit_customer(int $id,string $name,int $actor):void {
+    $admin=user($actor);if(!$admin||$admin['role']!=='master'||!$admin['enabled'])throw new DomainException('Master permission required.');
+    $name=trim($name);if($name===''||strlen($name)>100)throw new DomainException('Enter a name of 1–100 bytes.');
+    atomic(function()use($id,$name,$actor){$target=user($id);if(!$target||$target['role']!=='customer'||$target['deleted_at']!==null)throw new DomainException('Customer not found.');
+        query('UPDATE users SET name=? WHERE id=?',[$name,$id]);audit($actor,'Customer name edited','#'.$id);});
+}
+function delete_customer(int $id,int $actor):void {
+    $admin=user($actor);if(!$admin||$admin['role']!=='master'||!$admin['enabled'])throw new DomainException('Master permission required.');
+    atomic(function()use($id,$actor){$target=user($id);if(!$target||$target['role']!=='customer'||$target['deleted_at']!==null)throw new DomainException('Customer not found.');
+        if(one("SELECT id FROM payment_requests WHERE user_id=? AND status IN ('pending','refund_requested')",[$id]))throw new DomainException('Resolve pending transactions or refunds before deleting this customer.');
+        // Keep a non-reusable ID and accounting references. Remove live identity and revoke sessions.
+        $replacement='deleted-'.bin2hex(random_bytes(16)).'@example.invalid';
+        query('UPDATE users SET name=?,email=?,password_hash=?,enabled=0,verified=0,auth_epoch=auth_epoch+1,deleted_at=?,last_login=NULL,platform=NULL,app_version=NULL,plan_id=NULL,expires_at=NULL WHERE id=?',['Deleted customer #'.$id,$replacement,password_hash(bin2hex(random_bytes(32)),PASSWORD_DEFAULT),now(),$id]);
+        query('DELETE FROM tokens WHERE user_id=?',[$id]);query('DELETE FROM mail_log WHERE recipient=?',[$target['email']]);audit($actor,'Customer account deleted','#'.$id);
+    });
 }

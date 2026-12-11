@@ -30,5 +30,13 @@ try{
     $duplicate=create_payment($u,1,'TEST-REFERENCE');rejects(fn()=>review_payment($duplicate,'approved',$master),'Duplicate reference cannot be confirmed');
     $other=register_customer('Other customer','second@example.test','example-Customer-456');rejects(fn()=>request_refund(user($other),$payment),'Other customer cannot request refund');
     request_refund(user($customer),$payment);review_payment($payment,'refunded',$master);check(one('SELECT status FROM payment_requests WHERE id=?',[$payment])['status']==='refunded','Manual external refund recorded');
+    edit_customer($customer,'Updated customer',$master);check(user($customer)['name']==='Updated customer','Master edits customer');
+    rejects(fn()=>edit_customer($customer,'Invalid',$other),'Customer cannot edit another customer');
+    rejects(fn()=>delete_customer($master,$master),'Master cannot delete Primary Master');
+    rejects(fn()=>delete_customer($customer,$master),'Pending payment blocks deletion');
+    review_payment($duplicate,'rejected',$master);
+    $oldToken=issue_token(user($customer),'api',3600);delete_customer($customer,$master);
+    check(user($customer)['deleted_at']!==null&&token_user($oldToken,'api')===null&&by_email('customer@example.test')===null,'Deleted customer identity and session revoked');
+    check(one('SELECT status FROM payment_requests WHERE id=?',[$payment])['status']==='refunded','Financial history retained');
     echo "All backend smoke tests passed.\n";
 }finally{foreach(glob($dir.'/*') as $f)@unlink($f);@rmdir($dir);}
