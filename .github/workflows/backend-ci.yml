@@ -22,3 +22,12 @@ jobs:
         with:
           name: JAPZ-Vision-Pro-V10-Backend
           path: JAPZ-Vision-Pro-V10-Backend.zip
+      - name: Validate browser demo JavaScript
+        run: |
+          python3 -c "from pathlib import Path; s=Path('docs/index.html').read_text(); Path('/tmp/japz-demo.js').write_text(s.split('<script>',1)[1].split('</script>',1)[0])"
+          node --check /tmp/japz-demo.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JAPZ-Master-Console-Demo
+          path: docs/index.html
+          if-no-files-found: error
