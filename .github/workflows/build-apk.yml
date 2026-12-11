@@ -1,4 +1,4 @@
-name: Build JAPZ Vision Pro APK
+name: Build JAPZ Vision Pro Android and Windows
 on:
   workflow_dispatch:
   push:
@@ -34,8 +34,53 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle --no-daemon :app:assembleDebug
+      - name: Name Android preview APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk JAPZ-Vision-Pro-V4-Android.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-V3-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: JAPZ-Vision-Pro-V4-APK
+          path: JAPZ-Vision-Pro-V4-Android.apk
           if-no-files-found: error
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install desktop dependencies
+        run: python -m pip install -r desktop/requirements.txt
+      - name: Validate Python source
+        run: python -m py_compile desktop/main.py
+      - name: Package Windows executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name JAPZ-Vision-Pro-V4-Windows --collect-binaries cv2 --hidden-import win32crypt desktop/main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JAPZ-Vision-Pro-V4-Windows
+          path: dist/JAPZ-Vision-Pro-V4-Windows.exe
+          if-no-files-found: error
+  preview:
+    needs: [android, windows]
+    if: ${{ always() && needs.android.result == 'success' && !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: JAPZ-Vision-Pro-V4-APK
+          path: release
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.windows.result == 'success' }}
+        with:
+          name: JAPZ-Vision-Pro-V4-Windows
+          path: release
+      - name: Publish test downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cd release
+          sha256sum *.apk *.exe 2>/dev/null > SHA256SUMS.txt || test -s SHA256SUMS.txt
+          tag="v4.0-preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" ./* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro V4 Preview ($GITHUB_RUN_ID)" --prerelease --notes "Testing builds only. Android uses a debug signing key and may not upgrade previous builds. Windows is a portable, unsigned video-only preview. EZVIZ cloud pairing and advanced recorder features remain pending. Use only authorized cameras."
