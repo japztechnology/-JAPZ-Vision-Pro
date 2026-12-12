@@ -15,7 +15,7 @@ const cookie=(token,age)=>"__Host-japz_master="+token+"; Path=/; Secure; HttpOnl
 function page(title,body,status=200,extra={}){
  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+'</title><style>*{box-sizing:border-box}body{margin:0;background:#101114;color:#eee;font:15px system-ui,sans-serif}main{max-width:960px;margin:auto;padding:24px 16px}h1{color:#e8c36a;font-size:25px}h2{font-size:18px}section{background:#202227;padding:18px;border:1px solid #3c3d42;border-radius:14px;margin:12px 0}label{display:block;color:#e8c36a;margin:12px 0 4px}input,button{font:inherit;width:100%;padding:12px;border-radius:8px;border:1px solid #575757}input{background:#111;color:#eee}button{background:#e8c36a;color:#121212;font-weight:700;margin-top:10px}button.danger{background:#542b2b;color:#fff}a{color:#e8c36a}small,p{overflow-wrap:anywhere}small{color:#bbb}.stats{display:flex;gap:12px;flex-wrap:wrap}.stats section{flex:1;min-width:110px}form.inline{display:inline-block;min-width:100px;margin-right:8px}form.inline button{width:auto}.muted{color:#b0b0b0}</style><main><h1>JAPZ MASTER CONSOLE</h1><p class="muted">PRIMARY OWNER · PRIVATE ADMINISTRATION</p>'+body+'</main></html>',{status,headers:{...headers,"Content-Type":"text/html; charset=utf-8",...extra}});
 }
-function login(message="",status=200){return page("Master sign in",'<section><h2>Secure owner sign in</h2><p>'+esc(message)+'</p><form method="post" action="/index.php?page=master"><input type="hidden" name="action" value="login"><label>Email</label><input name="email" type="email" required maxlength="254" autocomplete="username"><label>Private access key</label><input name="key" type="password" required minlength="64" maxlength="64" autocomplete="current-password"><button>Sign in</button></form><small>Use the owner email and randomly generated access key stored in Cloudflare Secrets.</small></section>',status);}
+function login(message="",status=200){const challenge=random();return page("Master sign in",'<section><h2>Secure owner sign in</h2><p>'+esc(message)+'</p><form method="post" action="/index.php?page=master"><input type="hidden" name="action" value="login"><input type="hidden" name="login_csrf" value="'+challenge+'"><label>Email</label><input name="email" type="email" required maxlength="254" autocomplete="username"><label>Private access key</label><input name="key" type="password" required minlength="64" maxlength="64" autocomplete="current-password"><button>Sign in</button></form><small>Use the owner email and randomly generated access key stored in Cloudflare Secrets.</small></section>',status,{"Set-Cookie":"__Host-japz_login="+challenge+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600"});}
 function redirect(token,age=3600){return new Response(null,{status:303,headers:{...headers,Location:"/index.php?page=master","Set-Cookie":cookie(token,age)}});}
 async function rate(env,req,kind,max=8){
  const key=await hash(kind+":"+(req.headers.get("CF-Connecting-IP")||"unknown"));
@@ -69,11 +69,18 @@ async function master(env,req,url){
  if(!configured(env))return page("Owner setup required","<section><h2>Owner setup required</h2><p>Configure MASTER_EMAIL and MASTER_ACCESS_KEY in Worker runtime secrets. No default owner password exists.</p></section>",503);
  if(req.method==="GET"){const s=await session(env,req);return s?dashboard(env,s,url):login();}
  if(req.method!=="POST")return json({error:"Method not allowed"},405);
- if(req.headers.get("Origin")!==url.origin)return json({error:"Origin rejected"},403);
+ // Same-origin form submissions may omit Origin or send "null" under no-referrer.
+// Explicit foreign origins and cross-site fetch metadata still fail closed.
+ const origin=req.headers.get("Origin");
+ if((origin!==null&&origin!=="null"&&origin!==url.origin)||req.headers.get("Sec-Fetch-Site")==="cross-site")return json({error:"Origin rejected"},403);
  if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers.get("Content-Type")||""))return json({error:"Unsupported content type"},415);
  const raw=await req.text();if(raw.length>4096)return json({error:"Request too large"},413);
  const f=new URLSearchParams(raw),action=f.get("action");
- if(action==="login")return signIn(env,req,f);
+ if(action==="login"){
+ const challenge=(req.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-japz_login=([a-f0-9]{64})(?:;|$)/)?.[1];
+ if(!challenge||f.get("login_csrf")!==challenge)return login("Session expired. Please sign in again.",403);
+ return signIn(env,req,f);
+ }
  const s=await session(env,req);if(!s||f.get("csrf")!==await csrf(s.token))return json({error:"Authentication required"},403);
  if(action==="logout"){await db(env,"DELETE FROM tokens WHERE hash=?",s.digest).run();return redirect("",0);}
  const id=Number(f.get("id"));if(!Number.isSafeInteger(id)||id<1)return json({error:"Invalid customer"},400);
