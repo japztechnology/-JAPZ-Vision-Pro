@@ -2,7 +2,7 @@ package com.japz.visionpro;
 import android.app.*;import android.os.*;import android.content.*;import android.graphics.Typeface;import android.graphics.drawable.GradientDrawable;import android.text.InputType;import android.view.*;import android.widget.*;import org.json.JSONObject;
 public final class CentralActivity extends Activity {
  final int GOLD=0xffefc86c,BG=0xff101114,WHITE=0xfff7f4ed,MUTED=0xffb6b4b0;
- EditText email,password,name,confirm,otp; Button submit; TextView status; boolean busy=false,local=false,autoFingerprint=false,autoAttempted=false; String mode="login";
+ EditText email,password,name,confirm,otp; CheckBox enableFingerprint; Button submit; TextView status; String lastAddress=""; boolean busy=false,local=false,autoFingerprint=false,autoAttempted=false; String mode="login";
  int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
  GradientDrawable surface(boolean gold){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,gold?new int[]{0xffffe69e,0xffd6a13d}:new int[]{0xff1b2027,0xff12151b});d.setCornerRadius(dp(gold?18:14));d.setStroke(dp(1),gold?0xffcda454:0xff414247);return d;}
@@ -13,43 +13,62 @@ public final class CentralActivity extends Activity {
   ImageView fp=new ImageView(this);fp.setImageResource(R.drawable.ic_auth_fingerprint);fp.setPadding(dp(10),dp(10),dp(10),dp(10));fp.setBackground(rounded(0xff30291c,0xffa07a3d,32));fp.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(fp,new LinearLayout.LayoutParams(dp(58),dp(58)));
   LinearLayout labels=new LinearLayout(this);labels.setOrientation(1);labels.setPadding(dp(14),0,dp(8),0);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));TextView title=text("Fingerprint unlock",16,WHITE);title.setTypeface(null,Typeface.BOLD);labels.addView(title);labels.addView(text(enabled&&available?"Authenticate automatically when reopened":available?"Set up after password sign-in":"Requires an enrolled strong biometric",12,MUTED));TextView arrow=text("›",26,GOLD);row.addView(arrow);
   row.setContentDescription("Fingerprint unlock. "+(enabled&&available?"Ready":available?"Setup required":"Device enrollment required"));
-  row.setOnClickListener(v->{if(busy)return;if(enabled&&available){unlockBiometric();return;}new AlertDialog.Builder(this).setTitle("Fingerprint unlock").setMessage(available?"Sign in with your email and password, then enable fingerprint unlock. Full logout requires password sign-in.":"Enroll a supported fingerprint or strong biometric in Android security settings. This feature requires Android 9 or newer.").setPositiveButton("OK",null).show();});
+  row.setOnClickListener(v->{if(busy)return;if(enabled&&available){switchMode("fingerprint");unlockBiometric();return;}new AlertDialog.Builder(this).setTitle("Fingerprint unlock").setMessage(available?"Sign in with your username (email) and password, and optionally select Enable fingerprint unlock. Full logout requires password sign-in.":"Enroll a supported fingerprint or strong biometric in Android security settings. This feature requires Android 9 or newer.").setPositiveButton("OK",null).show();});
   l.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(l,10);
  }
  void gap(LinearLayout l,int h){l.addView(new View(this),new LinearLayout.LayoutParams(1,dp(h)));}
  void heading(LinearLayout l,String s,int size,int color){TextView t=text(s,size,color);t.setTypeface(null,Typeface.BOLD);t.setGravity(Gravity.CENTER);l.addView(t);}
  EditText field(LinearLayout l,String label,String hint,int type){TextView title=text(label,13,GOLD);l.addView(title);gap(l,5);EditText e=new EditText(this);e.setHint(hint);e.setInputType(type);e.setSingleLine(true);e.setTextColor(WHITE);e.setHintTextColor(MUTED);e.setTextSize(15);e.setPadding(dp(14),0,dp(14),0);e.setBackground(surface(false));if((type&InputType.TYPE_MASK_VARIATION)==InputType.TYPE_TEXT_VARIATION_PASSWORD){LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackground(surface(false));e.setBackgroundColor(android.graphics.Color.TRANSPARENT);row.addView(e,new LinearLayout.LayoutParams(0,dp(54),1));ImageButton reveal=new ImageButton(this);reveal.setImageResource(R.drawable.ic_auth_eye);reveal.setContentDescription("Show password");reveal.setBackgroundColor(android.graphics.Color.TRANSPARENT);row.addView(reveal,new LinearLayout.LayoutParams(dp(48),dp(48)));reveal.setOnClickListener(v->{boolean show=e.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod;e.setTransformationMethod(show?android.text.method.HideReturnsTransformationMethod.getInstance():android.text.method.PasswordTransformationMethod.getInstance());e.setSelection(e.length());reveal.setImageResource(show?R.drawable.ic_auth_eye_off:R.drawable.ic_auth_eye);reveal.setContentDescription(show?"Hide password":"Show password");});l.addView(row,new LinearLayout.LayoutParams(-1,-2));}else l.addView(e,new LinearLayout.LayoutParams(-1,dp(54)));gap(l,12);return e;}
  Button button(LinearLayout l,String label,Runnable action,boolean primary){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setTextColor(primary?BG:GOLD);b.setBackground(surface(primary));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.topMargin=dp(8);l.addView(b,p);b.setOnClickListener(v->{if(!busy)action.run();});return b;}
- @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);CentralSession.init(this);CentralSession.current=null;local=false;String requested=getIntent().getStringExtra("auth_mode");render(!local&&("register".equals(requested)||"forgot".equals(requested))?requested:"login",getIntent().getStringExtra("email")==null?"":getIntent().getStringExtra("email"));if(getIntent().getBooleanExtra("reset_notice",false))status.setText("Request a six-digit security code to reset your password.");else if(getIntent().getBooleanExtra("signed_out",false))status.setText("You signed out securely. Sign in to open your workspace.");else if(getIntent().getBooleanExtra("locked",false))status.setText("Workspace locked. Use fingerprint or password to continue.");autoFingerprint=mode.equals("login")&&!getIntent().getBooleanExtra("signed_out",false)&&!getIntent().getBooleanExtra("reset_notice",false)&&BiometricAccess.enabled(this)&&BiometricAccess.available(this);if(!autoFingerprint)UpdateChecker.check(this,false);}
- @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus&&autoFingerprint&&!autoAttempted&&!busy&&mode.equals("login")&&!isFinishing()&&!isDestroyed()){autoAttempted=true;unlockBiometric();}}
- void switchMode(String next){autoFingerprint=false;String address=email==null?"":email.getText().toString();render(next,address);}
+ @Override public void onCreate(Bundle b){
+  super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);CentralSession.init(this);CentralSession.current=null;local=false;
+  String requested=getIntent().getStringExtra("auth_mode"),address=getIntent().getStringExtra("email");
+  boolean signedOut=getIntent().getBooleanExtra("signed_out",false),resetNotice=getIntent().getBooleanExtra("reset_notice",false);
+  boolean recovery="register".equals(requested)||"forgot".equals(requested);
+  autoFingerprint=!recovery&&!signedOut&&!resetNotice&&BiometricAccess.enabled(this)&&BiometricAccess.available(this);
+  render(recovery?requested:autoFingerprint?"fingerprint":"login",address==null?"":address);
+  if(resetNotice)status.setText("Request a six-digit security code to reset your password.");else if(signedOut)status.setText("You signed out securely.");else if(getIntent().getBooleanExtra("locked",false))status.setText("Workspace locked. Authenticate to continue.");
+  if(!autoFingerprint)UpdateChecker.check(this,false);
+ }
+ @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus&&autoFingerprint&&!autoAttempted&&!busy&&mode.equals("fingerprint")&&!isFinishing()&&!isDestroyed()){autoAttempted=true;unlockBiometric();}}
+ void switchMode(String next){autoFingerprint=false;String address=email==null?lastAddress:email.getText().toString();render(next,address);}
  void render(String next,String address){
-  mode=next;name=null;password=null;confirm=null;otp=null;
+  mode=next;lastAddress=address;email=null;name=null;password=null;confirm=null;otp=null;enableFingerprint=null;
   ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff18212b,0xff101318,0xff231b12}));
   LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setGravity(Gravity.CENTER_HORIZONTAL);l.setPadding(dp(22),dp(14),dp(22),dp(24));sc.addView(l,new ScrollView.LayoutParams(-1,-2));
   androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);setContentView(sc);
   androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(sc,(v,i)->{androidx.core.graphics.Insets b=i.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()|androidx.core.view.WindowInsetsCompat.Type.displayCutout()),im=i.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime());v.setPadding(b.left,b.top,b.right,Math.max(b.bottom,im.bottom));return i;});androidx.core.view.ViewCompat.requestApplyInsets(sc);
-  boolean registration=mode.equals("register"),sign=mode.equals("login"),reset=mode.equals("forgot"),verifyCode=mode.equals("reset");
+  boolean registration=mode.equals("register"),sign=mode.equals("login"),fingerprint=mode.equals("fingerprint"),reset=mode.equals("forgot"),verifyCode=mode.equals("reset");
   LinearLayout brand=new LinearLayout(this);brand.setOrientation(1);brand.setGravity(Gravity.CENTER);brand.setPadding(dp(12),dp(12),dp(12),dp(14));l.addView(brand,new LinearLayout.LayoutParams(-1,-2));
   ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.japz_brand);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);logo.setContentDescription("JAPZ Vision Pro");brand.addView(logo,new LinearLayout.LayoutParams(dp(90),dp(90)));gap(brand,4);
   TextView wordmark=text("JAPZ VISION PRO",24,GOLD);wordmark.setTypeface(null,Typeface.BOLD);wordmark.setLetterSpacing(.07f);wordmark.setGravity(Gravity.CENTER);brand.addView(wordmark);gap(brand,6);
   TextView eyebrow=text("SMART SURVEILLANCE  /  PRIVATE ACCESS",10,MUTED);eyebrow.setLetterSpacing(.08f);eyebrow.setGravity(Gravity.CENTER);brand.addView(eyebrow);gap(l,12);
   LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(20),dp(22),dp(20),dp(18));card.setBackground(rounded(0xff12171e,0xff41484f,26));l.addView(card,new LinearLayout.LayoutParams(-1,-2));
-  TextView step=text(sign?"ACCOUNT ACCESS":registration?"NEW ACCOUNT":reset?"RECOVERY  /  01":verifyCode?"RECOVERY  /  02":"EMAIL VERIFICATION",11,GOLD);step.setLetterSpacing(.13f);step.setTypeface(null,Typeface.BOLD);card.addView(step);gap(card,8);
-  TextView headline=text(sign?"Welcome back.":registration?"Create your account":reset?"Reset password":verifyCode?"Verify your code":"Verify your email",29,WHITE);headline.setTypeface(null,Typeface.BOLD);card.addView(headline);gap(card,6);
-  TextView caption=text(sign?"Your cameras. One secure workspace.":registration?"Create your JAPZ account.":reset?"We will email a six-digit security code.":verifyCode?"Enter your code and create a new password.":"Request another verification email.",14,MUTED);card.addView(caption);gap(card,22);
-  if(registration)name=field(card,"Full name","Your name",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-  email=field(card,"Email address","you@example.com",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);email.setText(address);
-  if(verifyCode){otp=field(card,"6-digit security code","000000",InputType.TYPE_CLASS_NUMBER);otp.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});}
-  if(sign||registration||verifyCode){password=field(card,verifyCode?"New password":"Password",sign?"Your account password":"At least 12 characters",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);if(registration||verifyCode)confirm=field(card,"Confirm password","Repeat your password",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);}
-  status=text("",13,GOLD);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);card.addView(status);
-  submit=button(card,sign?"Sign in":registration?"Create my account":verifyCode?"Verify & reset password":reset?"Send OTP":"Send email",this::perform,true);
-  if(sign){
-   link(card,"Forgot password?",()->switchMode("forgot"));
-   gap(l,16);fingerprintCard(l);
-   link(l,"Create a new account",()->switchMode("register"));
-   link(l,"Resend verification email",()->switchMode("resend"));
-  }else{if(verifyCode)link(card,"Request another code",()->switchMode("forgot"));link(l,"Back to sign in",()->switchMode("login"));}
+  TextView step=text(fingerprint?"BIOMETRIC ACCESS":sign?"PASSWORD SIGN-IN":registration?"NEW ACCOUNT":reset?"RECOVERY  /  01":verifyCode?"RECOVERY  /  02":"EMAIL VERIFICATION",11,GOLD);step.setLetterSpacing(.13f);step.setTypeface(null,Typeface.BOLD);card.addView(step);gap(card,8);
+  TextView headline=text(fingerprint?"Unlock workspace":sign?"Welcome back.":registration?"Create your account":reset?"Reset password":verifyCode?"Verify your code":"Verify your email",29,WHITE);headline.setTypeface(null,Typeface.BOLD);card.addView(headline);gap(card,6);
+  TextView caption=text(fingerprint?"Authenticate with your enrolled fingerprint.":sign?"Sign in with username and password.":registration?"Create your JAPZ account.":reset?"We will email a six-digit security code.":verifyCode?"Enter your code and create a new password.":"Request another verification email.",14,MUTED);card.addView(caption);gap(card,22);
+  if(fingerprint){
+   ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.ic_auth_fingerprint);mark.setPadding(dp(24),dp(24),dp(24),dp(24));mark.setBackground(rounded(0xff30291c,0xffa07a3d,60));mark.setContentDescription("Fingerprint authentication");
+   LinearLayout.LayoutParams fpLayout=new LinearLayout.LayoutParams(dp(112),dp(112));fpLayout.gravity=Gravity.CENTER_HORIZONTAL;card.addView(mark,fpLayout);gap(card,20);
+   status=text("",13,GOLD);status.setGravity(Gravity.CENTER);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);card.addView(status);
+   submit=button(card,"Unlock with fingerprint",this::unlockBiometric,true);
+   link(card,"Use username and password instead",()->switchMode("login"));
+  }else{
+   if(registration)name=field(card,"Full name","Your name",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+   email=field(card,sign?"Username (email address)":"Email address","you@example.com",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);email.setText(address);
+   if(verifyCode){otp=field(card,"6-digit security code","000000",InputType.TYPE_CLASS_NUMBER);otp.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});}
+   if(sign||registration||verifyCode){password=field(card,verifyCode?"New password":"Password",sign?"Your account password":"At least 12 characters",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);if(registration||verifyCode)confirm=field(card,"Confirm password","Repeat your password",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);}
+   if(sign&&BiometricAccess.available(this)){
+    enableFingerprint=new CheckBox(this);enableFingerprint.setText("Enable fingerprint unlock (optional)");enableFingerprint.setTextColor(WHITE);enableFingerprint.setTextSize(13);enableFingerprint.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));enableFingerprint.setChecked(BiometricAccess.enabled(this));card.addView(enableFingerprint,new LinearLayout.LayoutParams(-1,-2));gap(card,8);
+   }
+   status=text("",13,GOLD);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);card.addView(status);
+   submit=button(card,sign?"Sign in":registration?"Create my account":verifyCode?"Verify & reset password":reset?"Send OTP":"Send email",this::perform,true);
+   if(sign){
+    link(card,"Forgot password?",()->switchMode("forgot"));
+    if(BiometricAccess.enabled(this)&&BiometricAccess.available(this)){gap(l,12);heading(l,"OR",12,MUTED);gap(l,8);fingerprintCard(l);}
+    link(l,"Create a new account",()->switchMode("register"));link(l,"Resend verification email",()->switchMode("resend"));
+   }else{if(verifyCode)link(card,"Request another code",()->switchMode("forgot"));link(l,"Back to sign in",()->switchMode("login"));}
+  }
   if(sign&&Vault.legacyAccountPresent(this)){TextView legacy=text("Existing account? Use your original email and password to activate it online.",12,MUTED);legacy.setGravity(Gravity.CENTER);l.addView(legacy);}
   gap(l,10);TextView foot=text("SECURE CONNECTION  ·  PRIVATE CAMERA WORKSPACE",10,MUTED);foot.setGravity(Gravity.CENTER);foot.setLetterSpacing(.06f);l.addView(foot);
   if(android.animation.ValueAnimator.areAnimatorsEnabled()){brand.setAlpha(0f);brand.animate().alpha(1f).setDuration(260).start();card.setAlpha(0f);card.setTranslationY(dp(20));card.animate().alpha(1f).translationY(0f).setStartDelay(70).setDuration(380).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();}l.setFocusableInTouchMode(true);l.requestFocus();
@@ -78,24 +97,26 @@ public final class CentralActivity extends Activity {
  }
  void unlockBiometric(){
   if(busy||local)return;autoAttempted=true;busy=true;submit.setEnabled(false);status.setText("Authenticate on this device…");
-  BiometricAccess.unlock(this,(token,error)->{if(isFinishing()||isDestroyed())return;if(error!=null){busy=false;submit.setEnabled(true);status.setText(error);return;}
-   status.setText("Checking your secure session…");new Thread(()->{try{CentralSession session=CentralSession.resume(endpoint(),token);runOnUiThread(()->{if(isFinishing()||isDestroyed())return;openWorkspace(session);});}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;submit.setEnabled(true);if(e.getMessage()!=null&&e.getMessage().contains("(401)")){BiometricAccess.clear(this);render("login",email.getText().toString());}status.setText("Session unavailable. Sign in using your password or try again.");});}}).start();
+  BiometricAccess.unlock(this,(token,error)->{if(isFinishing()||isDestroyed())return;if(error!=null){busy=false;String message=error;if(!BiometricAccess.enabled(this)||!BiometricAccess.available(this)||error.equals("Use your password to sign in.")){switchMode("login");}submit.setEnabled(true);status.setText(message);return;}
+   status.setText("Checking your secure session…");new Thread(()->{try{CentralSession session=CentralSession.resume(endpoint(),token);runOnUiThread(()->{if(isFinishing()||isDestroyed())return;openWorkspace(session);});}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;submit.setEnabled(true);if(e.getMessage()!=null&&e.getMessage().contains("(401)")){BiometricAccess.clear(this);switchMode("login");}status.setText("Session unavailable. Sign in using your password or try again.");});}}).start();
   });
  }
  void openWorkspace(CentralSession authorized){CentralSession.current=authorized;getSharedPreferences("japz_service",0).edit().putBoolean("enabled",true).apply();if(password!=null)password.setText("");startActivity(new Intent(this,MainActivity.class).putExtra("online",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));finish();}
- void offerFingerprint(CentralSession authorized){
-  if(!BiometricAccess.available(this)||getSharedPreferences("japz_biometric_offer",0).getBoolean("dismissed",false)){openWorkspace(authorized);return;}
+ void offerFingerprint(CentralSession authorized,boolean requested){
+  if(!requested||!BiometricAccess.available(this)){openWorkspace(authorized);return;}
   CentralSession.current=authorized;
-  AlertDialog d=new AlertDialog.Builder(this).setTitle("Enable fingerprint unlock?").setMessage("Automatically prompt for your enrolled fingerprint when you open the app. A successful match unlocks your valid session. Your password is not stored. Signing out requires password sign-in.").setNegativeButton("Not now",(dialog,n)->{getSharedPreferences("japz_biometric_offer",0).edit().putBoolean("dismissed",true).apply();openWorkspace(authorized);}).setPositiveButton("Enable",(dialog,n)->BiometricAccess.enable(this,authorized,(value,error)->{if(isFinishing()||isDestroyed())return;if(error!=null)Toast.makeText(this,error,Toast.LENGTH_LONG).show();openWorkspace(authorized);})).setCancelable(false).create();d.show();
+  status.setText("Confirm your fingerprint to enable optional unlock.");
+  BiometricAccess.enable(this,authorized,(value,error)->{if(isFinishing()||isDestroyed())return;if(error!=null)Toast.makeText(this,"Fingerprint not enabled. Password sign-in remains available.",Toast.LENGTH_LONG).show();openWorkspace(authorized);});
  }
  void perform(){
+  final boolean requestedFingerprint=enableFingerprint!=null&&enableFingerprint.isChecked();
   final String action=mode,em=email.getText().toString().trim(),pw=password==null?"":password.getText().toString(),nm=name==null?"":name.getText().toString().trim(),code=otp==null?"":otp.getText().toString(),confirmation=confirm==null?"":confirm.getText().toString();
   if(!android.util.Patterns.EMAIL_ADDRESS.matcher(em).matches()||em.length()>254){status.setText("Enter a valid email address.");return;}
   if(action.equals("login")&&pw.isEmpty()){status.setText("Enter your password.");return;}
   if(action.equals("register")&&(nm.isEmpty()||nm.length()>100||pw.length()<12||pw.length()>128||!pw.equals(confirm.getText().toString()))){status.setText("Enter your name and matching passwords of 12–128 characters.");return;}
   if(action.equals("reset")&&(!code.matches("[0-9]{6}")||pw.length()<12||pw.length()>128||!pw.equals(confirmation))){status.setText("Enter the six-digit code and matching passwords of 12–128 characters.");return;}
   busy=true;submit.setEnabled(false);status.setText("Connecting securely…");
-  new Thread(()->{try{String base=endpoint();if(action.equals("login")){CentralSession s;try{s=CentralSession.login(base,em,pw);}catch(Exception denied){if(!local&&denied.getMessage()!=null&&denied.getMessage().contains("(403)")&&Vault.legacyAccountPresent(this)){JSONObject old=matchingLegacy(em,pw);if(old!=null){runOnUiThread(()->offerActivation(em,pw,old));return;}}throw denied;}final CentralSession authorized=s;runOnUiThread(()->{if(isFinishing()||isDestroyed()){new Thread(authorized::logout).start();return;}BiometricAccess.clear(this);offerFingerprint(authorized);});}else{
+  new Thread(()->{try{String base=endpoint();if(action.equals("login")){CentralSession s;try{s=CentralSession.login(base,em,pw);}catch(Exception denied){if(!local&&denied.getMessage()!=null&&denied.getMessage().contains("(403)")&&Vault.legacyAccountPresent(this)){JSONObject old=matchingLegacy(em,pw);if(old!=null){runOnUiThread(()->offerActivation(em,pw,old));return;}}throw denied;}final CentralSession authorized=s;runOnUiThread(()->{if(isFinishing()||isDestroyed()){new Thread(authorized::logout).start();return;}BiometricAccess.clear(this);offerFingerprint(authorized,requestedFingerprint);});}else{
    JSONObject p=new JSONObject();p.put("email",em);if(action.equals("register")){p.put("name",nm);p.put("password",pw);}if(action.equals("reset")){p.put("code",code);p.put("password",pw);p.put("password_confirm",confirmation);}JSONObject result=CentralSession.call(base,action.equals("register")?"register":action.equals("forgot")?"reset-otp-request":action.equals("reset")?"reset-otp-confirm":"verify-request",p,null);
    runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;if(action.equals("reset"))BiometricAccess.clear(this);render(action.equals("forgot")?"reset":"login",em);status.setText(result.optString("message","Request accepted. Check your email."));});
   }}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;submit.setEnabled(true);String detail=e.getMessage();status.setText(local?(detail==null?"Local login failed.":detail):detail!=null&&detail.contains("(503)")?"Online account or email service is not enabled. Contact JAPZ support.":detail!=null&&detail.contains("(429)")?"Too many attempts. Try again later.":action.equals("login")?"Sign-in failed. Check credentials, verification and connection.":action.equals("reset")?"Invalid or expired code. Check the code and try again.":"Unable to submit. Check your details and connection.");});}}).start();
