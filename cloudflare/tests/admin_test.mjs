@@ -144,6 +144,30 @@ assert.match(await view("email&template=verify"),/Verify your JAPZ account/);
 console.log("Email settings, safe preview, template restore and mocked test delivery passed");
 
 
+
+const migrationEnv={...customerEnv,RESEND_API_KEY:"mock-key",MAIL_FROM:"sender@example.invalid"};
+const migrationEmail="legacy@example.invalid",migrationPassword="oldPass8";
+let activationToken="";
+globalThis.fetch=async(url,opts)=>{assert.equal(url,"https://api.resend.com/emails");const msg=JSON.parse(opts.body);activationToken=msg.text.match(/token=([a-f0-9]{64})/)?.[1]||"";return new Response("{}",{status:200});};
+try{
+ const migrationApi=(action,data)=>worker.fetch(new Request(origin+"/api.php?action="+action,{method:"POST",headers:{"Content-Type":"application/json","CF-Connecting-IP":"192.0.2.73"},body:JSON.stringify(data)}),migrationEnv);
+ assert.equal((await migrationApi("activate-existing",{email:migrationEmail,name:"Legacy Customer",password:migrationPassword})).status,201);
+ assert.match(activationToken,/^[a-f0-9]{64}$/);
+ assert.equal((await migrationApi("login",{email:migrationEmail,password:migrationPassword})).status,403);
+ const verify=(password)=>worker.fetch(new Request(origin+"/index.php?page=verify",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded","CF-Connecting-IP":"192.0.2.73"},body:new URLSearchParams({token:activationToken,password})}),migrationEnv);
+ assert.equal((await verify("wrong-password")).status,403);
+ assert.equal((await verify(migrationPassword)).status,200);
+ const loginResponse=await migrationApi("login",{email:migrationEmail,password:migrationPassword});
+ assert.equal(loginResponse.status,200);assert.equal((await loginResponse.json()).user.email,migrationEmail);
+ const beforeHash=sqlite.prepare("SELECT password_hash FROM users WHERE email=?").get(migrationEmail).password_hash;
+ assert.equal((await migrationApi("activate-existing",{email:migrationEmail,name:"Other",password:"different-password"})).status,201);
+ assert.equal(sqlite.prepare("SELECT password_hash FROM users WHERE email=?").get(migrationEmail).password_hash,beforeHash);
+ assert.equal((await migrationApi("login",{email:migrationEmail,password:"different-password"})).status,403);
+ assert.equal((await verify(migrationPassword)).status,400);
+ assert.equal((await migrationApi("register",{email:"short-new@example.invalid",name:"New",password:"oldPass8"})).status,400);
+}finally{globalThis.fetch=previousFetch;}
+console.log("Legacy credential activation, email verification, same-password login and existing-account protection passed");
+
 const smtpEnv={...env,SMTP_PASSWORD:"test-only-smtp-secret"};
 let smtpSave=await worker.fetch(req({action:"mail_smtp",mode:"smtp",host:"smtp.gmail.com",port:"465",username:"sender@example.invalid",from:"sender@example.invalid",csrf},cookie),smtpEnv);
 assert.equal(smtpSave.status,303);
