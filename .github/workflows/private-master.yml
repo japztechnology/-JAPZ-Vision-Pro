@@ -1,0 +1,51 @@
+name: Private Master APK encrypted delivery
+on:
+  push:
+    branches: [master-v11.3-source]
+    paths: ['master/**', '.github/workflows/private-master.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  master:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.JAPZ_ANDROID_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/japzvision.p12"
+          echo "JAPZ_KEYSTORE_PATH=$RUNNER_TEMP/japzvision.p12" >> "$GITHUB_ENV"
+      - name: Compile signed master APK
+        env:
+          JAPZ_KEYSTORE_PASSWORD: ${{ secrets.JAPZ_ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon :master:assembleRelease
+      - name: Verify signature and encrypt private package
+        run: |
+          set -euo pipefail
+          APK=master/build/outputs/apk/release/master-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          mkdir -p delivery
+          openssl cms -encrypt -binary -aes-256-cbc -in "$APK" -outform DER -out delivery/JAPZ-Master-11.5.apk.cms master/delivery-cert.pem
+          sha256sum "$APK" | awk '{print $1}' > delivery/APK-SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JAPZ-Master-11.5-encrypted
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Clean up signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/japzvision.p12"
