@@ -24,7 +24,7 @@ export function emailModule({db,esc,now,page,csrf,rate}){
   const smtp=smtpConfig(env,p);
   return {mode,smtp,ready:mode==="smtp"?smtp.ready:!!env.RESEND_API_KEY&&!!mailbox(env)};
  }
- const ready=async env=>(await profile(env)).ready;
+ const ready=async env=>env.LOCAL_WORKSPACE!=="1"&&(await profile(env)).ready;
  const valid=(subject,body,button)=>subject.length>0&&subject.length<=150&&!/[\r\n]/.test(subject)&&body.length>0&&body.length<=3500&&button.length>0&&button.length<=60&&!/[\r\n]/.test(button);
  async function template(env,k){
   if(!has(k))k="test";const saved=await get(env,"mail_template_"+k);
@@ -45,6 +45,7 @@ export function emailModule({db,esc,now,page,csrf,rate}){
   return {subject,html,text:text+(safeLink?"\n\n"+button+": "+safeLink:"")+"\n\nIf you did not request this message, ignore it.\n"+support};
  }
  async function send(env,k,u,link){
+  if(env.LOCAL_WORKSPACE==="1")return false;
   const p=await profile(env);if(!p.ready)return false;
   const message=await render(env,k,u,link),stored=await get(env,"mail_sender_name"),sender=safeName(stored)?stored:"JAPZ Vision Pro";
   let ok=false;

@@ -13,6 +13,8 @@ const env={DB,MASTER_EMAIL:"owner@example.invalid",MASTER_PASSWORD:"test-only-pa
 const origin="https://test.invalid",base=origin+"/index.php?page=master";
 let res=await worker.fetch(new Request(base),env);
 const loginBody=await res.text(),loginCookie=res.headers.get("Set-Cookie").split(";")[0];
+assert.match(loginBody,/Open Local Workspace/);
+assert.match(loginBody,/http:\/\/localhost:8787\/index\.php\?page=master/);
 const loginCsrf=loginBody.match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
 function req(data,cookie,site=origin){return new Request(base,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Cookie:cookie,Origin:site},body:new URLSearchParams(data)})}
 res=await worker.fetch(req({action:"login",email:env.MASTER_EMAIL,password:env.MASTER_PASSWORD,login_csrf:loginCsrf},loginCookie),env);
@@ -22,6 +24,8 @@ async function view(tab){const r=await worker.fetch(new Request(base+"&tab="+tab
 const dashboard=await view("dashboard");
 assert.match(dashboard,/Administration overview/);
 const csrf=dashboard.match(/name="csrf" value="([a-f0-9]{64})"/)[1];
+assert.equal((await worker.fetch(req({action:"local_customer_create",email:"local@example.invalid",name:"Local",password:"testpass123",csrf},cookie),env)).status,403);
+assert.equal((await worker.fetch(new Request(base),{...env,LOCAL_WORKSPACE:"1"})).status,403);
 async function action(data){const r=await worker.fetch(req({...data,csrf},cookie),env);assert.equal(r.status,303,JSON.stringify(data));return r}
 await action({action:"customer_create",name:"Example Customer",email:"customer@example.invalid"});
 const u=sqlite.prepare("SELECT * FROM users WHERE role='customer'").get();
