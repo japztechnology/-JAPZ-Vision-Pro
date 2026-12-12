@@ -4,7 +4,8 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
  const origin="https://japz-vision-pro.japztechnology.workers.dev",enc=new TextEncoder();
  const emailOf=x=>String(x??"").trim().toLowerCase();
  const validEmail=e=>e.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
- const validPassword=p=>typeof p==="string"&&p.length>=12&&p.length<=128;
+ const validPassword=p=>typeof p==="string"&&p.length>=12&&p.length<=128&&!p.includes("\u0000");
+ const compatiblePassword=p=>typeof p==="string"&&p.length>=8&&p.length<=128&&!p.includes("\u0000");
  const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
  const enabled=env=>env.CUSTOMER_AUTH_ENABLED==="1"&&typeof env.CUSTOMER_PEPPER==="string"&&/^[a-f0-9]{64}$/.test(env.CUSTOMER_PEPPER);
  const mailReady=async env=>enabled(env)&&await email.ready(env);
@@ -44,7 +45,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
  async function login(env,req,d){
   const email=emailOf(d.email),password=d.password;
   if(!await rate(env,req,"customer-login",12))return json({error:"Too many attempts"},429);
-  if(!validEmail(email)||!validPassword(password))return json({error:"Sign-in failed"},403);
+  if(!validEmail(email)||!compatiblePassword(password))return json({error:"Sign-in failed"},403);
   const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer' AND enabled=1 AND verified=1 AND deleted_at IS NULL",email).first();
   if(!u||!await passwordOK(env,password,u.password_hash))return json({error:"Sign-in failed"},403);
   const platform=["android","windows","web"].includes(d.platform)?d.platform:"other",version=/^[a-zA-Z0-9._-]{1,30}$/.test(d.version||"")?d.version:"";
@@ -52,14 +53,14 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   await env.DB.batch([db(env,"UPDATE users SET last_login=?,platform=?,app_version=? WHERE id=?",now(),platform,version,u.id),db(env,"INSERT INTO audit(user_id,event,detail,created_at) VALUES(?,'Customer login',?,?)",u.id,platform+" "+version,now())]);
   return json({token:raw,expires_in:86400,user:await publicUser(env,u.id)});
  }
- async function register(env,req,d){
+ async function register(env,req,d,legacy=false){
   if(!await mailReady(env))return json({error:"Public registration is unavailable"},503);
   if(!await rate(env,req,"customer-register",3))return json({error:"Too many attempts"},429);
   const email=emailOf(d.email),name=String(d.name||"").trim(),password=d.password;
-  if(!validEmail(email)||email===ownerEmail(env)||!name||name.length>100||!validPassword(password))return json({error:"Enter a valid email, name and 12-character or longer password"},400);
+  if(!validEmail(email)||email===ownerEmail(env)||!name||name.length>100||!(legacy?compatiblePassword(password):validPassword(password)))return json({error:legacy?"Enter a valid email, name and 8-character or longer password":"Enter a valid email, name and 12-character or longer password"},400);
   const ph=await passwordHash(env,password);
   const result=await db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,?,'customer',1,0,?)",email,name,ph,now()).run();
-  if(result.meta.changes){const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer'",email).first();if(u)await mail(env,u,"verify");}
+  if(result.meta.changes){const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer'",email).first();if(u){if(legacy)await db(env,"INSERT INTO audit(user_id,event,detail,created_at) VALUES(?,'Customer activation requested',?,?)",u.id,"Existing credentials requested; email verification required",now()).run();await mail(env,u,"verify");}}
   return json({message:"If eligible, a verification email will be sent."},201);
  }
  async function requestLink(env,req,d,purpose){
@@ -79,6 +80,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   const action=url.searchParams.get("action");
   if(action==="login")return login(env,req,d);
   if(action==="register")return register(env,req,d);
+  if(action==="activate-existing")return register(env,req,d,true);
   if(action==="verify-request"||action==="reset-request")return requestLink(env,req,d,action==="verify-request"?"verify":"reset");
   const s=await session(env,req);if(!s)return json({error:"Session expired or account unavailable"},401);
   if(action==="me")return json({user:s.u,membership_active:Number(s.u.expires_at)>now(),payments_enabled:false});
@@ -94,7 +96,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
  }
  function form(p,fields,label){return '<form method="post" action="/index.php?page='+p+'">'+fields+'<button>'+label+'</button></form>'}
  const input=(label,name,type="text",value="")=>'<label for="customer-'+name+'">'+esc(label)+'</label><input id="customer-'+name+'" required name="'+name+'" type="'+type+'" value="'+esc(value)+'" autocomplete="'+(type==="password"?"new-password":type==="email"?"email":"name")+'" maxlength="'+(type==="password"?128:254)+'"'+(type==="password"?' minlength="12"':'')+'>';
- function authCard(title,caption,body){return '<div class="auth-shell"><img class="auth-logo" alt="JAPZ Vision Pro" src="'+BRAND_IMAGE+'"><div class="auth-mark">JAPZ · VISION PRO</div><section class="auth-card"><div class="auth-mark">CUSTOMER ACCOUNT</div><h2 class="auth-title">'+esc(title)+'</h2><p class="auth-copy">'+esc(caption)+'</p>'+body+'</section><p class="auth-footer">Open the JAPZ Vision Pro app to sign in after completing your request. Online and local camera accounts are separate.</p></div>'}
+ function authCard(title,caption,body){return '<div class="auth-shell"><img class="auth-logo" alt="JAPZ Vision Pro" src="'+BRAND_IMAGE+'"><div class="auth-mark">JAPZ · VISION PRO</div><section class="auth-card"><div class="auth-mark">CUSTOMER ACCOUNT</div><h2 class="auth-title">'+esc(title)+'</h2><p class="auth-copy">'+esc(caption)+'</p>'+body+'</section><p class="auth-footer">Open the JAPZ Vision Pro app to sign in after completing your request. Your account is activated only after email ownership and password verification.</p></div>'}
  async function web(env,req,url){
   if(!enabled(env))return page("Customer service",authCard("Online account unavailable","The customer account service is not enabled. Contact JAPZ support.",""),503);
   const p=url.searchParams.get("page");
@@ -105,7 +107,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
    if(p==="register")return page("Customer registration",authCard("Create account","Create your secure online camera account.",form(p,input("Full name","name")+input("Email address","email","email")+input("Password (12 characters minimum)","password","password"),"Create account")));
    if(p==="forgot"||p==="resend")return page("Customer email",authCard(p==="forgot"?"Reset password":"Resend verification",p==="forgot"?"Request a secure password reset link.":"Request a new verification email.",form(p,input("Email address","email","email"),"Send email")));
    if(!/^[a-f0-9]{64}$/.test(rawToken))return page("Invalid link",authCard("Invalid or expired link","Request a new link from the JAPZ app.",""),400);
-   return page("Confirm account action",authCard(p==="verify"?"Verify email":"Choose new password","Complete your account security request.",form(p,'<input type="hidden" name="token" value="'+rawToken+'">'+(p==="reset"?input("New password (12 characters minimum)","password","password"):""),"Confirm")));
+   return page("Confirm account action",authCard(p==="verify"?"Verify email":"Choose new password","Complete your account security request.",form(p,'<input type="hidden" name="token" value="'+rawToken+'">'+(p==="reset"?input("New password (12 characters minimum)","password","password"):'<label for="verify-password">Confirm your JAPZ password</label><input id="verify-password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="current-password">'),"Confirm")));
   }
   if(req.method!=="POST")return json({error:"Method not allowed"},405);
   const o=req.headers.get("Origin");if((o&&o!=="null"&&o!==url.origin)||req.headers.get("Sec-Fetch-Site")==="cross-site")return json({error:"Origin rejected"},403);
@@ -117,11 +119,12 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
    const result=await r.json();return page("JAPZ customer",'<section>'+esc(result.message||result.error)+'</section>',r.status);
   }
   if(!await rate(env,req,"customer-link-confirm",10))return page("Rate limit","<section>Too many attempts.</section>",429);
-  if(!/^[a-f0-9]{64}$/.test(d.token||"")||(p==="reset"&&!validPassword(d.password)))return page("Invalid request","<section>Invalid link or password.</section>",400);
-  const digest=await hash(d.token),t=now(),u=await db(env,"SELECT u.id,u.auth_epoch FROM users u JOIN tokens t ON t.user_id=u.id WHERE t.hash=? AND t.purpose=? AND t.expires>=? AND t.epoch=u.auth_epoch AND u.role='customer' AND u.enabled=1 AND u.deleted_at IS NULL",digest,p,t).first();
+  if(!/^[a-f0-9]{64}$/.test(d.token||"")||(p==="reset"&&!validPassword(d.password))||(p==="verify"&&!compatiblePassword(d.password)))return page("Invalid request","<section>Invalid link or password.</section>",400);
+  const digest=await hash(d.token),t=now(),u=await db(env,"SELECT u.id,u.auth_epoch,u.verified,u.password_hash FROM users u JOIN tokens t ON t.user_id=u.id WHERE t.hash=? AND t.purpose=? AND t.expires>=? AND t.epoch=u.auth_epoch AND u.role='customer' AND u.enabled=1 AND u.deleted_at IS NULL",digest,p,t).first();
   if(!u)return page("Invalid link","<section>Link expired or already used.</section>",400);
+  if(p==="verify"&&(u.verified||!await passwordOK(env,d.password,u.password_hash)))return page("Verification unsuccessful",authCard("Verification unsuccessful","Enter the same password used to create your account. If this is not your account request, contact JAPZ support.",""),403);
   const pass=p==="reset"?await passwordHash(env,d.password):null;
-  const update=p==="verify"?db(env,"UPDATE users SET verified=1,auth_epoch=auth_epoch+1 WHERE id=? AND auth_epoch=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM tokens WHERE hash=? AND purpose='verify' AND expires>=?)",u.id,u.auth_epoch,digest,t):db(env,"UPDATE users SET password_hash=?,auth_epoch=auth_epoch+1 WHERE id=? AND auth_epoch=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM tokens WHERE hash=? AND purpose='reset' AND expires>=?)",pass,u.id,u.auth_epoch,digest,t);
+  const update=p==="verify"?db(env,"UPDATE users SET verified=1,auth_epoch=auth_epoch+1 WHERE id=? AND auth_epoch=? AND verified=0 AND role='customer' AND enabled=1 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM tokens WHERE hash=? AND purpose='verify' AND expires>=?)",u.id,u.auth_epoch,digest,t):db(env,"UPDATE users SET password_hash=?,auth_epoch=auth_epoch+1 WHERE id=? AND auth_epoch=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM tokens WHERE hash=? AND purpose='reset' AND expires>=?)",pass,u.id,u.auth_epoch,digest,t);
   const results=await env.DB.batch([update,db(env,"DELETE FROM tokens WHERE hash=?",digest)]);
   return page("JAPZ account",'<section>'+(results[0].meta.changes?"Completed. Open JAPZ Vision Pro to sign in.":"Link expired or account changed.")+'</section>',results[0].meta.changes?200:400);
  }
