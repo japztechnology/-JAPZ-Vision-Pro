@@ -1,3 +1,4 @@
+import {BRAND_IMAGE} from "./brand.js";
 // Cloud customer service. Deliberately separate from owner/admin sessions.
 export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email}){
  const origin="https://japz-vision-pro.japztechnology.workers.dev",enc=new TextEncoder();
@@ -92,18 +93,19 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   return json({error:"Operation unavailable"},400);
  }
  function form(p,fields,label){return '<form method="post" action="/index.php?page='+p+'">'+fields+'<button>'+label+'</button></form>'}
- const input=(label,name,type="text",value="")=>'<label>'+esc(label)+'</label><input required name="'+name+'" type="'+type+'" value="'+esc(value)+'" maxlength="'+(type==="password"?128:254)+'">';
+ const input=(label,name,type="text",value="")=>'<label for="customer-'+name+'">'+esc(label)+'</label><input id="customer-'+name+'" required name="'+name+'" type="'+type+'" value="'+esc(value)+'" autocomplete="'+(type==="password"?"new-password":type==="email"?"email":"name")+'" maxlength="'+(type==="password"?128:254)+'"'+(type==="password"?' minlength="12"':'')+'>';
+ function authCard(title,caption,body){return '<div class="auth-shell"><img class="auth-logo" alt="JAPZ Vision Pro" src="'+BRAND_IMAGE+'"><div class="auth-mark">JAPZ · VISION PRO</div><section class="auth-card"><div class="auth-mark">CUSTOMER ACCOUNT</div><h2 class="auth-title">'+esc(title)+'</h2><p class="auth-copy">'+esc(caption)+'</p>'+body+'</section><p class="auth-footer">Open the JAPZ Vision Pro app to sign in after completing your request. Online and local camera accounts are separate.</p></div>'}
  async function web(env,req,url){
-  if(!enabled(env))return page("Customer service","<section>Customer service is not enabled.</section>",503);
+  if(!enabled(env))return page("Customer service",authCard("Online account unavailable","The customer account service is not enabled. Contact JAPZ support.",""),503);
   const p=url.searchParams.get("page");
   if(!["register","forgot","resend","verify","reset"].includes(p))return json({error:"Unknown operation"},404);
-  if(!await mailReady(env))return page("Email unavailable","<section>Customer email service is not configured.</section>",503);
+  if(!await mailReady(env))return page("Email unavailable",authCard("Email service unavailable","Email registration and recovery require a configured mail service. Contact JAPZ support.",""),503);
   const rawToken=url.searchParams.get("token")||"";
   if(req.method==="GET"){
-   if(p==="register")return page("Customer registration",'<section><h2>JAPZ customer registration</h2>'+form(p,input("Name","name")+input("Email","email","email")+input("Password (12 characters minimum)","password","password"),"Create account")+'</section>');
-   if(p==="forgot"||p==="resend")return page("Customer email",'<section><h2>'+ (p==="forgot"?"Reset password":"Resend verification")+'</h2>'+form(p,input("Email","email","email"),"Send email")+'</section>');
-   if(!/^[a-f0-9]{64}$/.test(rawToken))return page("Invalid link","<section>Invalid or expired link.</section>",400);
-   return page("Confirm account action",'<section><h2>'+ (p==="verify"?"Verify email":"Choose new password")+'</h2>'+form(p,'<input type="hidden" name="token" value="'+rawToken+'">'+(p==="reset"?input("New password (12 characters minimum)","password","password"):""),"Confirm")+'</section>');
+   if(p==="register")return page("Customer registration",authCard("Create account","Create your secure online camera account.",form(p,input("Full name","name")+input("Email address","email","email")+input("Password (12 characters minimum)","password","password"),"Create account")));
+   if(p==="forgot"||p==="resend")return page("Customer email",authCard(p==="forgot"?"Reset password":"Resend verification",p==="forgot"?"Request a secure password reset link.":"Request a new verification email.",form(p,input("Email address","email","email"),"Send email")));
+   if(!/^[a-f0-9]{64}$/.test(rawToken))return page("Invalid link",authCard("Invalid or expired link","Request a new link from the JAPZ app.",""),400);
+   return page("Confirm account action",authCard(p==="verify"?"Verify email":"Choose new password","Complete your account security request.",form(p,'<input type="hidden" name="token" value="'+rawToken+'">'+(p==="reset"?input("New password (12 characters minimum)","password","password"):""),"Confirm")));
   }
   if(req.method!=="POST")return json({error:"Method not allowed"},405);
   const o=req.headers.get("Origin");if((o&&o!=="null"&&o!==url.origin)||req.headers.get("Sec-Fetch-Site")==="cross-site")return json({error:"Origin rejected"},403);
