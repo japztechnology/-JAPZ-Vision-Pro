@@ -1,5 +1,5 @@
 // Responsive owner console; works in the existing JavaScript-disabled APK.
-export function adminPages({db,esc,now,page,csrf,configured}){
+export function adminPages({db,esc,now,page,csrf,configured,emailReady}){
  const base="/index.php?page=master",E=esc;
  const tabs=[["dashboard","Overview"],["customers","Customers"],["plans","Membership plans"],["payments","Payments & refunds"],["activity","Activity log"],["email","Email settings"],["mail","Email history"],["database","Database view"],["settings","Settings"],["profile","My profile"],["admins","Administrators"]];
  const currencies=["AED","INR","USD","EUR","GBP","SAR"];
@@ -25,9 +25,12 @@ export function adminPages({db,esc,now,page,csrf,configured}){
   if(tab==="dashboard"){
    const c=await one(env,"SELECT COUNT(*) total,COALESCE(SUM(enabled=1),0) enabled,COALESCE(SUM(expires_at>?),0) active FROM users WHERE role='customer' AND deleted_at IS NULL",now());
    const p=await one(env,"SELECT COUNT(*) n FROM plans WHERE enabled=1"),pay=await one(env,"SELECT COUNT(*) n FROM payment_requests WHERE status IN ('pending','refund_requested')");
-   body+='<div class="hero"><small>JAPZ VISION PRO · ENTERPRISE</small><h2>Administration overview</h2><p>Manage customers, memberships and service operations.</p>'+tag("Cloud database connected",true)+'</div><div class="stats">'+[["Customers",c.total],["Enabled",c.enabled],["Active memberships",c.active],["Active plans",p.n],["Awaiting review",pay.n]].map(([k,v])=>'<section><small>'+E(k)+'</small><div class="metric">'+E(v)+'</div></section>').join("")+'</div>';
+   const configuredMail=await emailReady(env);
+   const metrics=[["Customers",c.total,"customers","♙"],["Active memberships",c.active,"plans","▤"],["Payment reviews",pay.n,"payments","▣"],["Email service",configuredMail?"Configured":"Setup required","email","✉"]];
+   body+='<div class="hero console-hero"><div><small>JAPZ VISION PRO · ENTERPRISE</small><h2>Master Console</h2><p>Primary owner · Administration overview</p>'+tag("Cloud database connected",true)+'</div><a class="settings-link" href="'+link("settings")+'" aria-label="Settings">⚙</a></div><div class="dashboard-metrics">'+metrics.map(([k,v,tab,icon])=>'<a class="metric-card" href="'+link(tab)+'"><span class="metric-icon">'+E(icon)+'</span><div><small>'+E(k)+'</small><div class="metric">'+E(v)+'</div></div><span aria-hidden="true">›</span></a>').join("")+'</div>';
+   body+='<section class="quick-panel"><h2>Quick management</h2><div class="dashboard-shortcuts">'+[["email","SMTP settings","✉",""],["email","Email templates","▤","&amp;template=verify"],["customers","User management","♙",""],["plans","Plans & billing","▣",""],["admins","Administrators","♧",""],["database","Database","▥",""]].map(([tab,label,icon,extra])=>'<a class="shortcut" href="'+link(tab,extra)+'"><span>'+E(icon)+'</span><strong>'+E(label)+'</strong></a>').join("")+'</div></section>';
    const rows=await get(env,"SELECT event,detail,created_at FROM audit ORDER BY id DESC LIMIT 8");
-   body+=section("Recent activity",rows.length?table(["Event","Detail","UTC"],rows.map(r=>[E(r.event),E(r.detail),E(date(r.created_at))])):note("No recorded activity."));
+   body+=section("Recent activity",'<p><a href="'+link("activity")+'">View all activity ›</a></p>'+(rows.length?rows.map(r=>'<div class="activity-row"><span class="activity-icon">◈</span><div><strong>'+E(r.event)+'</strong><small>'+E(r.detail)+'</small></div><small>'+E(date(r.created_at))+'</small></div>').join(""):note("No recorded activity.")));
    body+=section("Service status",tag("Master login active",true)+" "+tag(env.CUSTOMER_AUTH_ENABLED==="1"&&/^[a-f0-9]{64}$/.test(env.CUSTOMER_PEPPER||"")?"Customer authentication enabled":"Customer authentication disabled")+" "+tag("Gateway not connected"));
   }else if(tab==="customers"){
    const rows=await get(env,"SELECT id,email,name,enabled,verified,last_login,platform,app_version,plan_id,expires_at FROM users WHERE role='customer' AND deleted_at IS NULL AND (instr(lower(name),lower(?))>0 OR instr(lower(email),lower(?))>0 OR ?='') ORDER BY id DESC LIMIT 25 OFFSET ?",search,search,search,offset);
