@@ -267,7 +267,7 @@ public class MainActivity extends Activity {
         section(list,"PREFERENCES");menuLine(list,"General Settings","Stream quality and screen behavior",this::generalSettings);menuLine(list,"Layout Settings","Default live-view grid",this::layoutSettings);menuLine(list,"Membership","Online account status",this::showOnlineMembership);
         if(master()){section(list,"DEVICE NETWORK");menuLine(list,"Device Network Tools","Check saved RTSP connections",this::networkTools);menuLine(list,"LAN Live View","Discover ONVIF cameras on your network",this::discoverOnvif);}
         section(list,"SYSTEM");menuLine(list,"System Permission Settings","Android application permissions",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}catch(Exception e){toast("Open Android Settings > Apps.");}});
-        menuLine(list,"Application updates","Automatic updates and manual check",()->UpdateChecker.settings(this));menuLine(list,"About JAPZ Vision Pro","V11.8 • online premium edition",()->info("JAPZ Vision Pro V10","Online customer authentication with private RTSP / ONVIF camera connections. Manufacturer cloud pairing is not included. Use authorized cameras only."));
+        menuLine(list,"Application updates","Automatic updates and manual check",()->UpdateChecker.settings(this));menuLine(list,"About JAPZ Vision Pro","V11.9 • online premium edition",()->info("JAPZ Vision Pro V10","Online customer authentication with private RTSP / ONVIF camera connections. Manufacturer cloud pairing is not included. Use authorized cameras only."));
     }
     void generalSettings(){
         if(!signedIn())return;LinearLayout f=vertical();f.setPadding(dp(18),dp(10),dp(18),dp(10));CheckBox low=toggle(f,"Prefer low bandwidth / substream",lowBandwidth),awake=toggle(f,"Keep screen awake",localProfile().getBoolean("awake",true));
@@ -318,7 +318,7 @@ public class MainActivity extends Activity {
         LinearLayout header=horizontal();LinearLayout titles=vertical();
         TextView welcome=bold("Welcome Home",24,WHITE);titles.addView(welcome);TextView who=txt(profileName()+"  •  "+(master()?"CUSTOMER":"GUEST"),12,MUTED);who.setMaxLines(2);who.setEllipsize(android.text.TextUtils.TruncateAt.END);titles.addView(who);header.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
         Button searchButton=button("⌕",()->{EditText q=new EditText(this);q.setSingleLine(true);q.setText(search);q.setHint("Camera or group name");new AlertDialog.Builder(this).setTitle("Search devices").setView(q).setNegativeButton("Cancel",null).setNeutralButton("Clear",(x,y)->{search="";renderDevices();}).setPositiveButton("Search",(x,y)->{search=q.getText().toString();renderDevices();}).show();});searchButton.setContentDescription("Search devices");searchButton.setTextSize(22);searchButton.setBackground(premium(false));LinearLayout.LayoutParams sb=lp(dp(46),dp(48));sb.setMargins(dp(6),0,dp(6),0);brand.addView(searchButton,sb);
-        Button add=button("＋",this::addMenu);add.setContentDescription("Add device");add.setTextSize(23);add.setBackground(premium(false));if(master())brand.addView(add,lp(dp(44),dp(44)));content.addView(brand);View accent=new View(this);accent.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0x00e8c36a,0xffd6a744,0x22e8c36a}));content.addView(accent,lp(-1,dp(2)));gap(content,12);content.addView(header);gap(content,14);if(legacyImportAvailable()){content.addView(button("Restore previous cameras",this::restoreLegacyCameras),lp(-1,dp(46)));gap(content,10);}
+        Button add=button("＋",this::addMenu);add.setContentDescription("Add device");add.setTextSize(23);add.setBackground(premium(false));if(master())brand.addView(add,lp(dp(44),dp(44)));content.addView(brand);View accent=new View(this);accent.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0x00e8c36a,0xffd6a744,0x22e8c36a}));content.addView(accent,lp(-1,dp(2)));gap(content,12);content.addView(header);gap(content,14);
         LinearLayout quick=horizontal();quickCard(quick,"◉","Live view",()->{if(visibleCount()==0)toast("No accessible cameras. Ask the camera owner to share a camera.");else{selected=visibleIndices().get(0);count=1;showLive();}});quickCard(quick,"▦","Multi screens",()->{if(visibleCount()==0)toast("No accessible cameras.");else{count=preferredGrid();if(count==1)gridPicker();else showLive();}});if(master())quickCard(quick,"◷","Playback",this::playbackMenu);else quickCard(quick,"◷","Activity",this::showEvents);content.addView(quick);gap(content,12);
         LinearLayout tabs=horizontal();tabs.setPadding(dp(3),dp(3),dp(3),dp(3));tabs.setBackground(premium(false));for(String name:new String[]{"All","Cameras","Storage devices"}){Button b=button(name,()->{homeTab=name;recorderFilter="";groupFilter="";favoritesOnly=false;showHome();});b.setTextSize(12);b.setPadding(dp(3),0,dp(3),0);b.setMaxLines(2);b.setBackground(homeTab.equals(name)?premium(true):bg(0x00000000,0));b.setTextColor(homeTab.equals(name)?BG:WHITE);tabs.addView(b,new LinearLayout.LayoutParams(0,dp(46),name.equals("Storage devices")?1.5f:1f));}content.addView(tabs);gap(content,8);
         LinearLayout filter=horizontal();rowButton(filter,favoritesOnly?"★ Favorites":"☆ Favorites",()->{favoritesOnly=!favoritesOnly;homeTab="Cameras";showHome();});rowButton(filter,groupFilter.isEmpty()?"Spaces":groupFilter,this::groupPicker);if(master())rowButton(filter,"Discover",this::discoverOnvif);content.addView(filter);gap(content,12);
@@ -345,71 +345,16 @@ public class MainActivity extends Activity {
     void addDeviceOptions(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Add device").setItems(new String[]{"IP camera / RTSP address","Discover ONVIF devices","DVR / NVR — ONVIF profiles"},(a,b)->{if(b==0)editDevice(-1);else if(b==1)discoverOnvif();else onvifLogin("http://192.168.1.10/onvif/device_service");}).setNegativeButton("Close",null).show();}
     void showEvents(){if(!signedIn()){showLogin();return;}page="Events";replayUrl=null;live=false;full=false;reset();dashboardBackground();heading("Events","LOCAL ACTIVITY  /  THIS SESSION");LinearLayout bar=horizontal();rowButton(bar,"Refresh",this::showEvents);if(master())rowButton(bar,"Clear log",()->new AlertDialog.Builder(this).setTitle("Clear local activity?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->{events.clear();showEvents();}).show());root.addView(bar);gap(root,8);ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));list.addView(txt("Stream and connection activity • not motion detection alerts",12,MUTED));gap(list,8);if(events.isEmpty())menuLine(list,"No activity yet","Watch a camera or run a connection test",()->{});else for(String e:events){TextView t=txt(e,14,WHITE);t.setPadding(dp(12),dp(14),dp(12),dp(14));t.setBackground(bg(PANEL,0));list.addView(t);gap(list,7);}navigation("Events");}
     void menuLine(LinearLayout list,String name,String detail,Runnable action){LinearLayout row=horizontal();row.setPadding(dp(14),dp(13),dp(14),dp(13));row.setBackground(bg(PANEL,0xff38383c));LinearLayout words=vertical();words.addView(bold(name,16,WHITE));if(!detail.isEmpty())words.addView(txt(detail,12,MUTED));row.addView(words,new LinearLayout.LayoutParams(0,-2,1));row.addView(txt("›",25,GOLD));list.addView(row);gap(list,8);row.setOnClickListener(v->action.run());}
-    private boolean migrationBusy=false;
-    private long migrationRetryAt=0;
-    private int migrationFailures=0;
-    boolean legacyImportAvailable(){return signedIn()&&Vault.legacyPresent(this)&&!localProfile().getBoolean("legacy_import_done",false);}
-    void restoreLegacyCameras(){
-        if(!legacyImportAvailable()||!storageOK||migrationBusy)return;
-        if(android.os.SystemClock.elapsedRealtime()<migrationRetryAt){toast("Too many attempts. Try again in 30 seconds.");return;}
-        LinearLayout f=vertical();f.setPadding(dp(18),dp(8),dp(18),dp(8));
-        f.addView(txt("Sign in with the same verified online email as your previous local camera owner. Enter the old local password below. This does not enable offline login.",14,WHITE));
-        EditText old=field(f,"Previous local password","Old password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText otp=field(f,"Authenticator code (if previously enabled)","6-digit code","",InputType.TYPE_CLASS_NUMBER);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("Restore previous cameras").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Verify & restore",null).create();
-        d.getWindow();d.show();d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
-            if(migrationBusy)return;
-            final String password=old.getText().toString(),code=otp.getText().toString().trim();
-            if(!Accounts.validPassword(password)){old.setError("Enter your old local password");return;}
-            final CentralSession active=central;old.setText("");otp.setText("");d.dismiss();migrationBusy=true;
-            final android.app.ProgressDialog progress=new android.app.ProgressDialog(this);progress.setMessage("Verifying owner and restoring cameras…");progress.setCancelable(false);progress.show();
-            new Thread(()->{
-                java.util.ArrayList<Device> imported=null;String error=null;boolean badCredential=false;
-                try{
-                    active.check();
-                    JSONArray owners=new JSONArray(Vault.readLegacy(this,"accounts"));JSONObject owner=null;int ownerCount=0;
-                    for(int k=0;k<owners.length();k++){JSONObject u=owners.getJSONObject(k);if(u.optBoolean("master")){owner=u;ownerCount++;}}
-                    if(ownerCount!=1||owner==null||!owner.optBoolean("enabled")||!Accounts.email(owner.optString("email")).equals(Accounts.email(active.email))||!Accounts.matches(owner,password)){
-                        badCredential=true;throw new java.io.IOException("The previous local owner email or password does not match.");
-                    }
-                    String secret=owner.optString("totp","");
-                    if(!secret.isEmpty()&&Accounts.validStep(secret,code,owner.optLong("totpLast",-1))<0){badCredential=true;throw new java.io.IOException("Enter a valid unused code from your previous authenticator.");}
-                    JSONArray saved=new JSONArray(Vault.readLegacy(this,"devices"));
-                    imported=new java.util.ArrayList<>();
-                    for(int k=0;k<saved.length();k++){
-                        JSONObject o=saved.getJSONObject(k);String url=o.getString("url");
-                        if(!validRtsp(Uri.parse(url)))throw new java.io.IOException("An old camera address is invalid. Nothing was changed.");
-                        Device camera=new Device(o.getString("name"),url);camera.sub=o.optString("sub");camera.onvif=o.optString("onvif");camera.profile=o.optString("profile");camera.group=o.optString("group");camera.favorite=o.optBoolean("favorite");camera.id=o.optString("id",java.util.UUID.nameUUIDFromBytes(url.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());imported.add(camera);
-                    }
-                }catch(Exception e){error=e instanceof java.io.IOException?e.getMessage():"Unable to read previous encrypted storage. Nothing was changed.";imported=null;}
-                final java.util.ArrayList<Device> result=imported;final String problem=error;final boolean failedAuth=badCredential;
-                runOnUiThread(()->{
-                    migrationBusy=false;if(isFinishing()||isDestroyed())return;progress.dismiss();
-                    if(!signedIn()||central!=active)return;
-                    if(result==null){if(failedAuth&&++migrationFailures>=5){migrationRetryAt=android.os.SystemClock.elapsedRealtime()+30000L;migrationFailures=0;}info("Restore unsuccessful",problem==null?"Check your online connection and previous account.":problem);return;}
-                    migrationFailures=0;
-                    java.util.ArrayList<Device> original=new java.util.ArrayList<>(devices);
-                    for(Device camera:result){boolean duplicate=false;for(Device current:devices){if(current.id.equals(camera.id)||current.url.equals(camera.url)){duplicate=true;break;}}if(!duplicate)devices.add(camera);}
-                    int added=devices.size()-original.size();
-                    if(!save()){devices.clear();devices.addAll(original);return;}
-                    localProfile().edit().putBoolean("legacy_import_done",true).apply();
-                    audit("Restored previous local cameras");showHome();info("Workspace restored",added+" camera(s) imported. Existing online workspace cameras and original local files were preserved.");
-                });
-            }).start();
-        });
-    }
     void showAccount(){if(!signedIn()){showLogin();return;}page="Account";replayUrl=null;live=false;full=false;reset();dashboardBackground();heading(profileName(),(master()?"CUSTOMER ACCOUNT":"GUEST ACCOUNT")+"  •  JAPZ VISION PRO");ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout plan=vertical();plan.setPadding(dp(16),dp(16),dp(16),dp(16));plan.setBackground(bg(0xff373022,GOLD));plan.addView(bold("JAPZ ONLINE ACCOUNT",18,GOLD));gap(plan,5);plan.addView(txt(accounts.current.optString("email"),14,WHITE));gap(plan,4);plan.addView(txt("Verified customer • Private camera workspace",13,WHITE));list.addView(plan);gap(list,12);
 
         if(!onlineMode)menuLine(list,"Family & Guests","Shared cameras • invitations • accepted access",this::showSharing);
-        if(legacyImportAvailable())menuLine(list,"Restore previous cameras","Securely import your old local camera workspace",this::restoreLegacyCameras);
         menuLine(list,"My profile","Email • name • password • account switching",this::showProfile);
         menuLine(list,"Change password","Reset your online password by email",this::changePassword);
         menuLine(list,"Sign out","Return to account login",this::signOut);menuLine(list,"Membership & account status","View your online subscription and account details",this::showOnlineMembership);
         if(!onlineMode&&master()&&CentralActivity.serviceAvailable())menuLine(list,"Online account","Connect your JAPZ account when service is available",this::openOnlineLogin);menuLine(list,"Settings","Connection and update preferences",this::settingsMenu);if(allowed("snapshot"))menuLine(list,"My album","Open a saved snapshot",this::openAlbum);menuLine(list,"Security center","Account protection • device privacy",this::showSecurity);
         menuLine(list,"Check for updates","Official JAPZ releases",()->UpdateChecker.check(this,true));menuLine(list,"Help center","Searchable support topics",this::showHelp);
-        menuLine(list,"About JAPZ Vision Pro","V11.8 • Android online edition",()->new AlertDialog.Builder(this).setTitle("JAPZ Vision Pro").setMessage("Version 11.8 — online account CCTV client. Camera compatibility depends on the recorder, firmware and codec.").setPositiveButton("OK",null).show());navigation("Account");}
+        menuLine(list,"About JAPZ Vision Pro","V11.9 • Android online edition",()->new AlertDialog.Builder(this).setTitle("JAPZ Vision Pro").setMessage("Version 11.9 — online account CCTV client. Camera compatibility depends on the recorder, firmware and codec.").setPositiveButton("OK",null).show());navigation("Account");}
     void openAlbum(){if(!allowed("snapshot"))return;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");try{startActivityForResult(intent,72);}catch(Exception e){toast("No image picker available.");}}
     String recorderKey(Device d){return d.onvif.isEmpty()?"":d.onvif;}
     void renderRecorders(){java.util.LinkedHashMap<String,ArrayList<Device>> groups=new java.util.LinkedHashMap<>();for(Device d:devices)if(canView(d)&&!recorderKey(d).isEmpty())groups.computeIfAbsent(recorderKey(d),k->new ArrayList<>()).add(d);int shown=0;for(java.util.Map.Entry<String,ArrayList<Device>> entry:groups.entrySet()){String key=entry.getKey();ArrayList<Device> channels=entry.getValue();Device first=channels.get(0);String label=first.group.isEmpty()?(master()?"ONVIF device • "+Uri.parse(key).getHost():"ONVIF device"):first.group;if(!search.isEmpty()&&!(label+" "+first.name).toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;shown++;menuLine(deviceList,"▤  "+label,channels.size()+" imported stream profiles",()->{recorderFilter=key;homeTab="Cameras";groupFilter="";favoritesOnly=false;search="";showHome();});}deviceCount.setText("STORAGE / ONVIF DEVICES  •  "+shown);if(shown==0){if(master())menuLine(deviceList,"No imported recorders","Add DVR / NVR using ONVIF",this::addMenu);else deviceList.addView(txt("No shared recorder channels.",14,MUTED));}}

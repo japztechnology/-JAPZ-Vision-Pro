@@ -31,18 +31,38 @@ public final class CentralActivity extends Activity {
   status=text("",13,GOLD);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);card.addView(status);
   submit=button(card,sign?"Sign in":registration?"Create my account":"Send email",this::perform,true);
   if(sign){button(card,"Forgot password?",()->switchMode("forgot"),false);button(l,"Create a new account",()->switchMode("register"),false);button(l,"Resend verification email",()->switchMode("resend"),false);}else button(l,"Back to sign in",()->switchMode("login"),false);
-  if(sign&&Vault.legacyPresent(this)){button(l,"Already had a local account?",()->new AlertDialog.Builder(this).setTitle("Recover your previous workspace").setMessage("Your old local login is not an online account. Register using the SAME email address, verify it, and sign in. Then select Restore previous cameras and enter your old local password. Do not clear app data.").setPositiveButton("Create online account",(a,b)->switchMode("register")).setNegativeButton("Close",null).show(),false);}gap(l,12);TextView foot=text("Internet connection is required to sign in. Your camera connections and credentials stay securely on this device.",12,MUTED);foot.setGravity(Gravity.CENTER);l.addView(foot);
+  if(sign&&Vault.legacyAccountPresent(this)){TextView legacy=text("Already registered on this phone? Sign in with your original email and password. If needed, activate that account online once.",12,GOLD);legacy.setGravity(Gravity.CENTER);gap(l,12);l.addView(legacy);}gap(l,12);TextView foot=text("Internet connection is required to sign in. Your camera connections and credentials stay securely on this device.",12,MUTED);foot.setGravity(Gravity.CENTER);l.addView(foot);
   l.setFocusableInTouchMode(true);l.requestFocus();
  }
  static boolean serviceAvailable(){return !BuildConfig.JAPZ_SERVER_URL.isEmpty();}
  String endpoint()throws Exception{return CentralSession.base(BuildConfig.JAPZ_SERVER_URL);}
+ JSONObject matchingLegacy(String em,String pw){
+  try{org.json.JSONArray users=new org.json.JSONArray(Vault.readLegacyAccount(this));for(int k=0;k<users.length();k++){JSONObject u=users.getJSONObject(k);if(u.optBoolean("enabled")&&Accounts.email(u.optString("email")).equals(Accounts.email(em))&&Accounts.matches(u,pw))return u;}}catch(Exception ignored){}
+  return null;
+ }
+ void offerActivation(String em,String pw,JSONObject old){
+  if(isFinishing()||isDestroyed())return;
+  busy=false;submit.setEnabled(true);status.setText("Original account found. Activate it online using the same login.");
+  LinearLayout f=new LinearLayout(this);f.setOrientation(1);f.setPadding(dp(18),dp(8),dp(18),dp(8));
+  f.addView(text("Activate your original email and password online. JAPZ will send a verification email before enabling sign-in. Existing online accounts are not overwritten. No camera files are copied.",14,WHITE));
+  String secret=old.optString("totp","");EditText otp=secret.isEmpty()?null:field(f,"Previous authenticator code","6-digit code",InputType.TYPE_CLASS_NUMBER);
+  AlertDialog d=new AlertDialog.Builder(this).setTitle("Activate existing account").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Activate online",null).create();d.show();d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   if(busy)return;
+   try{if(otp!=null&&Accounts.validStep(secret,otp.getText().toString(),old.optLong("totpLast",-1))<0){otp.setError("Enter a valid authenticator code");return;}}catch(Exception e){status.setText("Unable to verify the previous authenticator.");d.dismiss();return;}
+   d.dismiss();busy=true;submit.setEnabled(false);status.setText("Activating online account…");
+   new Thread(()->{try{JSONObject payload=new JSONObject();payload.put("email",Accounts.email(em));String nm=old.optString("name","Customer").trim();payload.put("name",nm.isEmpty()?"Customer":nm.substring(0,Math.min(100,nm.length())));payload.put("password",pw);CentralSession.call(endpoint(),"activate-existing",payload,null);
+    runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;render("login",em);status.setText("Check your email and confirm using your original password. Then sign in normally. If the online account already exists, use Forgot password or Resend verification.");});
+   }catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;submit.setEnabled(true);status.setText("Activation unavailable. Check internet and ask JAPZ support to enable online email service.");});}}).start();
+  });
+ }
  void perform(){
   final String action=mode,em=email.getText().toString().trim(),pw=password==null?"":password.getText().toString(),nm=name==null?"":name.getText().toString().trim();
   if(!android.util.Patterns.EMAIL_ADDRESS.matcher(em).matches()||em.length()>254){status.setText("Enter a valid email address.");return;}
   if(action.equals("login")&&pw.isEmpty()){status.setText("Enter your password.");return;}
   if(action.equals("register")&&(nm.isEmpty()||nm.length()>100||pw.length()<12||pw.length()>128||!pw.equals(confirm.getText().toString()))){status.setText("Enter your name and matching passwords of 12–128 characters.");return;}
   busy=true;submit.setEnabled(false);status.setText("Connecting securely…");
-  new Thread(()->{try{String base=endpoint();if(action.equals("login")){CentralSession s=CentralSession.login(base,em,pw);runOnUiThread(()->{if(isFinishing()||isDestroyed()){new Thread(s::logout).start();return;}CentralSession.current=s;getSharedPreferences("japz_service",0).edit().putBoolean("enabled",true).apply();password.setText("");startActivity(new Intent(this,MainActivity.class).putExtra("online",true));finish();});}else{
+  new Thread(()->{try{String base=endpoint();if(action.equals("login")){CentralSession s;try{s=CentralSession.login(base,em,pw);}catch(Exception denied){if(denied.getMessage()!=null&&denied.getMessage().contains("(403)")&&Vault.legacyAccountPresent(this)){JSONObject old=matchingLegacy(em,pw);if(old!=null){runOnUiThread(()->offerActivation(em,pw,old));return;}}throw denied;}final CentralSession authorized=s;runOnUiThread(()->{if(isFinishing()||isDestroyed()){new Thread(authorized::logout).start();return;}CentralSession.current=authorized;getSharedPreferences("japz_service",0).edit().putBoolean("enabled",true).apply();password.setText("");startActivity(new Intent(this,MainActivity.class).putExtra("online",true));finish();});}else{
    JSONObject p=new JSONObject();p.put("email",em);if(action.equals("register")){p.put("name",nm);p.put("password",pw);}JSONObject result=CentralSession.call(base,action.equals("register")?"register":action.equals("forgot")?"reset-request":"verify-request",p,null);
    runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;render("login",em);status.setText(result.optString("message","Request accepted. Check your email."));});
   }}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;submit.setEnabled(true);String detail=e.getMessage();status.setText(detail!=null&&detail.contains("(503)")?"Online account or email service is not enabled. Contact JAPZ support.":detail!=null&&detail.contains("(429)")?"Too many attempts. Try again later.":action.equals("login")?"Sign-in failed. Check credentials, verification and connection.":"Unable to submit. Check your details and connection.");});}}).start();

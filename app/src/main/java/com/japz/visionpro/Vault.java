@@ -17,10 +17,10 @@ final class Vault {
     private final String slot;
     Vault(Context c) { this(c,"devices"); }
     Vault(Context c,String slot) { context = c; if(!(c instanceof MainActivity))throw new IllegalStateException("Camera workspace required");String scope=((MainActivity)c).storageScope();if(scope==null)throw new IllegalStateException("Central account required");this.slot=scope.isEmpty()?slot:scope+"_"+slot; }
-    // Migration only: no write path to the old unscoped vault.
-    private Vault(Context c,String slot,boolean legacy){context=c;this.slot=slot;if(!legacy||!(c instanceof MainActivity)||((MainActivity)c).storageScope()==null||!("devices".equals(slot)||"accounts".equals(slot)))throw new SecurityException("Online workspace required");}
-    static boolean legacyPresent(Context c){return c.getSharedPreferences("vault",0).contains("accounts")&&c.getSharedPreferences("vault",0).contains("devices");}
-    static String readLegacy(MainActivity c,String slot)throws Exception{return new Vault(c,slot,true).load();}
+    // Read the old account record solely to verify an existing login during activation.
+    private Vault(CentralActivity c){context=c;slot="accounts";}
+    static boolean legacyAccountPresent(Context c){return c.getSharedPreferences("vault",0).contains("accounts");}
+    static String readLegacyAccount(CentralActivity c)throws Exception{return new Vault(c).load();}
     private SecretKey key() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
         if (!ks.containsAlias(ALIAS)) {
