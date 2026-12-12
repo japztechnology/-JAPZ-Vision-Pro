@@ -71,7 +71,7 @@ const dashboard=adminPages({db,esc,now,page,csrf,configured,emailReady:email.rea
 const mutate=adminActions({db,now,random});
 async function master(env,req,url){
  if(!configured(env))return page("Owner setup required","<section><h2>Owner setup required</h2><p>Configure MASTER_EMAIL and MASTER_PASSWORD in Worker runtime secrets (12–128 characters). No default owner password exists.</p></section>",503);
- if(req.method==="GET"){const s=await session(env,req);return !s?login("",200,env.LOCAL_WORKSPACE==="1",loginChallenge(req)):s.staff?staff.view(env,s,url):url.searchParams.get("tab")==="admins"?staff.ownerPage(env,s):url.searchParams.get("tab")==="email"?email.view(env,s,url):dashboard(env,s,url);}
+ if(req.method==="GET"){const s=await session(env,req);return !s?login("",200,env.LOCAL_WORKSPACE==="1",loginChallenge(req)):s.staff?staff.view(env,s,url):url.searchParams.get("tab")==="admins"?staff.ownerPage(env,s,url):url.searchParams.get("tab")==="email"?email.view(env,s,url):dashboard(env,s,url);}
  if(req.method!=="POST")return json({error:"Method not allowed"},405);
  // Same-origin form submissions may omit Origin or send "null" under no-referrer.
 // Explicit foreign origins and cross-site fetch metadata still fail closed.
