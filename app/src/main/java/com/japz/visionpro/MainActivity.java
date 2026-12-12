@@ -109,7 +109,7 @@ public class MainActivity extends Activity {
         accounts=new Accounts(this);
         lowBandwidth=localProfile().getBoolean("low_bandwidth",true);
         showLogin();
-
+        if(!isFinishing())UpdateChecker.check(this,false);
     }
     private boolean save(){
         if(!masterOnly())return false;
@@ -132,7 +132,7 @@ public class MainActivity extends Activity {
     void heading(String title,String sub){LinearLayout r=horizontal();ImageView logo=new ImageView(this);logo.setImageResource(com.japz.visionpro.R.drawable.ic_japz);r.addView(logo,lp(dp(50),dp(50)));LinearLayout words=vertical();words.setPadding(dp(10),0,0,0);words.addView(bold(title,22,GOLD));words.addView(txt(sub,12,MUTED));r.addView(words,new LinearLayout.LayoutParams(0,-2,1));root.addView(r);gap(root,14);}
 
     void openCustomerPortal(){if(!onlineMode||central==null)return;try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(central.base+"/index.php?page=login")));}catch(Exception e){toast("No browser available.");}}
-    void openOnlineLogin(){if(onlineMode)return;startActivity(new Intent(this,CentralActivity.class).putExtra("connect",true));finish();}
+    void openOnlineLogin(){if(onlineMode||!CentralActivity.serviceAvailable())return;startActivity(new Intent(this,CentralActivity.class).putExtra("connect",true));finish();}
     void openPreviewRelease(){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/japztechnology/-JAPZ-Vision-Pro/actions")));}catch(Exception e){toast("Open the GitHub project in your browser.");}}
     void showLogin(){
         if(onlineMode){if(central==null||!accounts.ready){centralExit("Unable to open your camera workspace.");return;}try{JSONObject identity=new JSONObject();identity.put("email",central.email);identity.put("name",central.email);identity.put("master",true);identity.put("enabled",true);accounts.current=identity;showHome();return;}catch(Exception e){centralExit("Unable to open customer account.");return;}}
@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){toast(e instanceof IllegalArgumentException?e.getMessage():"Unable to open or save account securely.");}});
         go.setBackground(bg(GOLD,0));go.setTextColor(BG);panel.addView(go,lp(-1,dp(52)));gap(panel,12);
         panel.addView(txt(first?"Keep your JAPZ password safely. No email verification, cloud recovery or password-reset email is available.":"Accounts and camera credentials remain on this device. Ask your camera owner to reset a secondary user's password.",12,MUTED));gap(panel,8);
-        if(!onlineMode)panel.addView(button("Online account",()->openOnlineLogin()));
+        if(!onlineMode&&CentralActivity.serviceAvailable())panel.addView(button("Online account",()->openOnlineLogin()));
         root.setFocusableInTouchMode(true);root.requestFocus();
     }
     void signOut(){if(onlineMode){centralExit("");return;}if(signedIn())audit("Signed out");releasePlayers();accounts.current=null;sharingAccepted=false;events.clear();search="";groupFilter="";recorderFilter="";homeTab="All";favoritesOnly=false;selected=0;count=1;mute=true;if(pendingSnapshot!=null){pendingSnapshot.recycle();pendingSnapshot=null;}showLogin();}
@@ -274,7 +274,7 @@ public class MainActivity extends Activity {
         section(list,"PREFERENCES");menuLine(list,"General Settings","Stream quality and screen behavior",this::generalSettings);menuLine(list,"Layout Settings","Default live-view grid",this::layoutSettings);menuLine(list,"Service preferences","No ads • no subscription",()->info("JAPZ free edition","No advertisement SDK or paid service is included. Camera hardware and network charges are separate."));
         if(master()){section(list,"DEVICE NETWORK");menuLine(list,"Device Network Tools","Check saved RTSP connections",this::networkTools);menuLine(list,"LAN Live View","Discover ONVIF cameras on your network",this::discoverOnvif);}
         section(list,"SYSTEM");menuLine(list,"System Permission Settings","Android application permissions",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}catch(Exception e){toast("Open Android Settings > Apps.");}});
-        menuLine(list,"Application updates","Check new preview builds",()->openPreviewRelease());menuLine(list,"About JAPZ Vision Pro","V10.2 • local premium edition",()->info("JAPZ Vision Pro V10","Free local RTSP / ONVIF monitoring. Cloud pairing and remote accounts are not included. Use authorized cameras only."));
+        menuLine(list,"Application updates","Automatic updates and manual check",()->UpdateChecker.settings(this));menuLine(list,"About JAPZ Vision Pro","V10.3 • local premium edition",()->info("JAPZ Vision Pro V10","Free local RTSP / ONVIF monitoring. Cloud pairing and remote accounts are not included. Use authorized cameras only."));
     }
     void generalSettings(){
         if(!signedIn())return;LinearLayout f=vertical();f.setPadding(dp(18),dp(10),dp(18),dp(10));CheckBox low=toggle(f,"Prefer low bandwidth / substream",lowBandwidth),awake=toggle(f,"Keep screen awake",localProfile().getBoolean("awake",true));
@@ -344,9 +344,9 @@ public class MainActivity extends Activity {
         menuLine(list,"My profile","Email • name • password • account switching",this::showProfile);
         menuLine(list,"Change password","Protect your local account",this::changePassword);
         menuLine(list,"Sign out","Return to account login",this::signOut);if(onlineMode)menuLine(list,"My online account",central.email,()->{new AlertDialog.Builder(this).setTitle("Central account").setMessage("Signed in as "+central.email+". Membership and payments are managed in the web customer portal.").setNegativeButton("Close",null).setNeutralButton("Sign out",(a,b)->centralExit("")).setPositiveButton("Open portal",(a,b)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(central.base+"/index.php?page=login")));}catch(Exception e){toast("No browser available.");}}).show();});
-        if(!onlineMode&&master())menuLine(list,"Online account","Connect your JAPZ account when service is available",this::openOnlineLogin);menuLine(list,"Settings","Connection and update preferences",this::settingsMenu);if(allowed("snapshot"))menuLine(list,"My album","Open a saved snapshot",this::openAlbum);menuLine(list,"Security center","Account protection • device privacy",this::showSecurity);
-        menuLine(list,"Check for updates","V10.2 • GitHub builds",()->openPreviewRelease());menuLine(list,"Help center","Searchable support topics",this::showHelp);
-        menuLine(list,"About JAPZ Vision Pro","V10.2 • Android local edition",()->new AlertDialog.Builder(this).setTitle("JAPZ Vision Pro").setMessage("Version 10.2 — free local CCTV client. Camera compatibility depends on the recorder, firmware and codec.").setPositiveButton("OK",null).show());navigation("Account");}
+        if(!onlineMode&&master()&&CentralActivity.serviceAvailable())menuLine(list,"Online account","Connect your JAPZ account when service is available",this::openOnlineLogin);menuLine(list,"Settings","Connection and update preferences",this::settingsMenu);if(allowed("snapshot"))menuLine(list,"My album","Open a saved snapshot",this::openAlbum);menuLine(list,"Security center","Account protection • device privacy",this::showSecurity);
+        menuLine(list,"Check for updates","Official JAPZ releases",()->UpdateChecker.check(this,true));menuLine(list,"Help center","Searchable support topics",this::showHelp);
+        menuLine(list,"About JAPZ Vision Pro","V10.3 • Android local edition",()->new AlertDialog.Builder(this).setTitle("JAPZ Vision Pro").setMessage("Version 10.3 — free local CCTV client. Camera compatibility depends on the recorder, firmware and codec.").setPositiveButton("OK",null).show());navigation("Account");}
     void openAlbum(){if(!allowed("snapshot"))return;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");try{startActivityForResult(intent,72);}catch(Exception e){toast("No image picker available.");}}
     String recorderKey(Device d){return d.onvif.isEmpty()?"":d.onvif;}
     void renderRecorders(){java.util.LinkedHashMap<String,ArrayList<Device>> groups=new java.util.LinkedHashMap<>();for(Device d:devices)if(canView(d)&&!recorderKey(d).isEmpty())groups.computeIfAbsent(recorderKey(d),k->new ArrayList<>()).add(d);int shown=0;for(java.util.Map.Entry<String,ArrayList<Device>> entry:groups.entrySet()){String key=entry.getKey();ArrayList<Device> channels=entry.getValue();Device first=channels.get(0);String label=first.group.isEmpty()?(master()?"ONVIF device • "+Uri.parse(key).getHost():"ONVIF device"):first.group;if(!search.isEmpty()&&!(label+" "+first.name).toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;shown++;menuLine(deviceList,"▤  "+label,channels.size()+" imported stream profiles",()->{recorderFilter=key;homeTab="Cameras";groupFilter="";favoritesOnly=false;search="";showHome();});}deviceCount.setText("STORAGE / ONVIF DEVICES  •  "+shown);if(shown==0){if(master())menuLine(deviceList,"No imported recorders","Add DVR / NVR using ONVIF",this::addMenu);else deviceList.addView(txt("No shared recorder channels.",14,MUTED));}}

@@ -1,4 +1,4 @@
-name: V10 signed customer and Master APKs
+name: Public customer APK (signed)
 on:
   workflow_dispatch:
   push:
@@ -76,24 +76,80 @@ jobs:
       - name: Build signed Android release
         env:
           JAPZ_KEYSTORE_PASSWORD: ${{ secrets.JAPZ_ANDROID_KEYSTORE_PASSWORD }}
-        run: gradle --no-daemon :app:assembleRelease :master:assembleRelease
+          JAPZ_SERVER_URL: ${{ vars.JAPZ_SERVER_URL }}
+        run: gradle --no-daemon :app:assembleRelease
       - name: Verify APK signature and name package
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           cp "$APK" JAPZ-Vision-Pro-Android.apk
-          MASTER=master/build/outputs/apk/release/master-release.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$MASTER"
-          cp "$MASTER" JAPZ-Master-Console-Android.apk
-          sha256sum JAPZ-*.apk > SHA256SUMS.txt
+          sha256sum JAPZ-Vision-Pro-Android.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-V10.2-Signed-APKs
+          name: JAPZ-Public-Customer-APK
           path: |
             JAPZ-Vision-Pro-Android.apk
-            JAPZ-Master-Console-Android.apk
             SHA256SUMS.txt
           if-no-files-found: error
       - name: Remove signing key from runner
         if: always()
         run: rm -f "$RUNNER_TEMP/japzvision.p12"
+  publish:
+    needs: android
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: JAPZ-Public-Customer-APK
+          path: release
+      - name: Publish customer-only public testing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          TAG="v$VERSION"
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          test "$(find . -maxdepth 1 -name '*.apk' | wc -l)" -eq 1
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists. Use a new version number."
+            exit 1
+          fi
+          gh release create "$TAG" JAPZ-Vision-Pro-Android.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro $VERSION - public testing" --prerelease --latest=false --notes "Signed customer APK only. Local RTSP/ONVIF NVR monitoring; central login requires a configured JAPZ HTTPS backend. No owner APK is included. Device testing and backend deployment are pending. Existing signed installations can update in place; do not uninstall. Stable automatic updates are enabled in the app but this prerelease is not offered automatically."
+  remove-legacy-bundles:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Remove only old combined customer and owner artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          while read -r ID EXPECTED; do
+            API="repos/$GITHUB_REPOSITORY/actions/artifacts/$ID"
+            if INFO=$(gh api "$API" 2>/tmp/japz-gh-error); then
+              ACTUAL=$(jq -r .name <<< "$INFO")
+              test "$ACTUAL" = "$EXPECTED"
+              gh api --method DELETE "$API"
+              echo "Removed legacy combined artifact: $EXPECTED"
+            elif grep -q 'HTTP 404' /tmp/japz-gh-error; then
+              echo "Already absent: $EXPECTED"
+            else
+              cat /tmp/japz-gh-error >&2
+              exit 1
+            fi
+          done <<'EOF'
+          16545622998 JAPZ-V10-Signed-APKs
+          16545348967 JAPZ-V10.1-Signed-APKs
+          16547966101 JAPZ-V10.2-Signed-APKs
+          EOF

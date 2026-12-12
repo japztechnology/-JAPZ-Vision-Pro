@@ -22,7 +22,9 @@ final class UpdateChecker {
     static boolean newer(int[] a,int[] b){if(a==null||b==null)return false;for(int i=0;i<3;i++){if(a[i]!=b[i])return a[i]>b[i];}return false;}
     static void settings(MainActivity a){SharedPreferences p=a.getSharedPreferences(PREF,0);boolean enabled=p.getBoolean("auto",true);new AlertDialog.Builder(a).setTitle("Application updates").setMessage("Installed version: "+installed(a)+"\nSource: official JAPZ GitHub releases\nAutomatic check: "+(enabled?"On":"Off")+"\nAndroid requires installation confirmation.").setNeutralButton(enabled?"Disable auto":"Enable auto",(x,y)->{p.edit().putBoolean("auto",!enabled).apply();a.toast(!enabled?"Automatic checks enabled":"Automatic checks disabled");}).setNegativeButton("Close",null).setPositiveButton("Check now",(x,y)->check(a,true)).show();}
     static void check(MainActivity a,boolean manual){
-        if(running||(!manual&&!a.getSharedPreferences(PREF,0).getBoolean("auto",true)))return;
+        SharedPreferences prefs=a.getSharedPreferences(PREF,0);
+        long now=System.currentTimeMillis(), last=prefs.getLong("last_ok",0L);
+        if(running||(!manual&&(!prefs.getBoolean("auto",true)||(now>=last&&now-last<86400000L))))return;
         running=true;if(manual)a.toast("Checking official releases…");
         new Thread(()->{try{
             HttpURLConnection c=(HttpURLConnection)new URL("https://api.github.com/repos/"+REPO+"/releases/latest").openConnection();
@@ -33,6 +35,7 @@ final class UpdateChecker {
             String expected="https://github.com/"+REPO+"/releases/download/"+tag+"/"+ASSET;
             boolean found=false;JSONArray assets=j.getJSONArray("assets");for(int i=0;i<assets.length();i++){JSONObject asset=assets.getJSONObject(i);if(ASSET.equals(asset.optString("name"))&&expected.equals(asset.optString("browser_download_url"))){found=true;break;}}
             final boolean available=found&&newer(v,version(current));
+            prefs.edit().putLong("last_ok",System.currentTimeMillis()).apply();
             a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;if(available){new AlertDialog.Builder(a).setTitle("JAPZ update available").setMessage("Installed: "+current+"\nAvailable: "+tag+"\n\nDownload and verify the APK inside JAPZ Vision Pro, then confirm the Android update. Saved cameras remain when the signing key matches.").setNegativeButton("Later",null).setPositiveButton("Update now",(x,y)->{download(a,expected,tag);}).show();}else if(manual)a.toast(newer(v,version(current))?"New version exists but APK is not available.":"You are using the latest version ("+current+").");});
         }catch(Exception e){if(manual)a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())a.toast("Cannot check stable releases. Check internet or try again later.");});}finally{a.runOnUiThread(()->running=false);}}).start();
     }

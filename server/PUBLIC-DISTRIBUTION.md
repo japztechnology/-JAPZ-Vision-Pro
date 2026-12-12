@@ -1,0 +1,15 @@
+# Public customer distribution and private owner APK
+
+Public GitHub Actions builds only :app, signs with the existing customer key, and publishes a customer-only prerelease with a checksum. No owner APK in the public download. Previous combined artifacts are removed after a successful public release; downloaded copies cannot be revoked. The owner source remains visible in this public repository: APK distribution is not an authentication boundary. Server-side Master role and credentials enforce authorization. Keep all credentials private.
+
+## Public testing and stable updates
+Customer version 10.3 preserves the original package and local account/camera slots. A daily successful stable-release check and manual check are restored. Downloads verify the APK package, version and signing certificate and require Android installation confirmation. Testing prereleases are manually downloaded; promote a release to stable/latest only after phone installation, NVR playback, local upgrade and update tests. Do not ship a mandatory online login until the public HTTPS backend is tested. For now the public APK supports local monitoring without hosting.
+
+## Official server address
+When the real WampServer HTTPS tunnel is configured, set the GitHub Actions repository variable JAPZ_SERVER_URL to its HTTPS base address (not a password), then bump the app version and build. Customers do not enter a URL. If blank, online registration and sign-in are hidden. Existing local data remains local. Central customers use separately scoped camera storage; old local and central workspaces are not merged. The online feature is optional until public launch policy is decided; local offline access cannot be centrally disabled.
+
+## Private Master Console
+The previous signed 10.2 owner APK is supplied separately to the owner. It connects to the deployed HTTPS PHP portal and requires the Primary Master credentials. No hardcoded Master password. In future compile :master:assembleRelease locally on your trusted Windows PC or a genuinely private repository, never upload its APK to a public release or public Actions artifact. For a local signed build use the original PKCS12 file and existing alias japzvision; set JAPZ_KEYSTORE_PATH and JAPZ_KEYSTORE_PASSWORD in a private shell session, run gradle --no-daemon :master:assembleRelease, then clear both variables. Output master/build/outputs/apk/release/master-release.apk. Do not put the signing key or its password into GitHub files. Owner app still needs actual server URL for first connection. Customer APK and owner APK are separate packages. A private repository for owner source is optional but recommended; the existing source remains public.
+
+## Deployment
+Use server/README.md for PHP/SQLite setup. Cloudflare Tunnel requires a stable public hostname/domain for production; configure only the public document root and protect administrative routes and credentials. GitHub is not the backend. No real server is deployed by these changes. SMTP, live payment gateway, Windows central login and online cross-device camera sharing remain separate work.
