@@ -13,8 +13,8 @@ const env={DB,MASTER_EMAIL:"owner@example.invalid",MASTER_PASSWORD:"test-only-pa
 const origin="https://test.invalid",base=origin+"/index.php?page=master";
 let res=await worker.fetch(new Request(base),env);
 const loginBody=await res.text(),loginCookie=res.headers.get("Set-Cookie").split(";")[0];
-assert.match(loginBody,/Open Local Workspace/);
-assert.match(loginBody,/http:\/\/localhost:8787\/index\.php\?page=master/);
+assert.doesNotMatch(loginBody,/Open Local Workspace|First-time local setup/);
+assert.doesNotMatch(loginBody,/http:\/\/localhost:8787\/index\.php\?page=master/);
 const loginCsrf=loginBody.match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
 function req(data,cookie,site=origin){return new Request(base,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Cookie:cookie,Origin:site},body:new URLSearchParams(data)})}
 assert.match(res.headers.get("Set-Cookie"),/Secure; HttpOnly; SameSite=Lax; Max-Age=1800/);
