@@ -1,3 +1,4 @@
+import {customers} from "./customer.js";
 import {staffModule} from "./staff.js";
 import {adminPages} from "./admin-pages.js";
 import {adminActions} from "./admin-actions.js";
@@ -60,6 +61,7 @@ async function signIn(env,req,f){
  db(env,"INSERT INTO audit(user_id,event,detail,created_at) VALUES(?,'Master login','Private console',?)",u.id,t)]);
  return redirect(token);
 }
+const customer=customers({db,esc,now,random,hash,page,json,rate,ownerEmail});
 const staff=staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rate,ownerEmail});
 const dashboard=adminPages({db,esc,now,page,csrf,configured});
 const mutate=adminActions({db,now,random});
@@ -83,6 +85,15 @@ async function master(env,req,url){
  if(s.staff)return staff.mutate(env,s,f);
  const staffHandled=await staff.ownerAction(env,s,f);if(staffHandled)return staffHandled;
  if(action==="logout"){await db(env,"DELETE FROM tokens WHERE hash=?",s.digest).run();return redirect("",0);}
+ if(action==="customer_provision"){
+ if(!customer.enabled(env))return page("Customer service disabled","<section>Configure customer runtime secrets and enable the customer service first.</section>",503);
+ const id=Number(f.get("id"));
+ if(!Number.isSafeInteger(id)||id<1||f.get("confirm")!=="VERIFIED")return json({error:"Confirm that the customer identity and email were independently verified."},400);
+ const password=random().slice(0,40),ph=await customer.passwordHash(env,password);
+ const results=await env.DB.batch([db(env,"UPDATE users SET password_hash=?,verified=1,enabled=1,auth_epoch=auth_epoch+1 WHERE id=? AND role='customer' AND deleted_at IS NULL AND password_hash='PENDING_ONBOARDING'",ph,id),db(env,"INSERT INTO audit(user_id,event,detail,created_at) SELECT ?,'Customer manually verified and provisioned',?,? WHERE changes()>0",s.u.id,"#"+id,now())]);
+ if(!results[0].meta.changes)return page("Not changed","<section>Only new pending customer records can be provisioned. <a href='/index.php?page=master&tab=customers'>Back</a></section>",409);
+ return page("Customer credentials","<section><h2>Save this generated password</h2><p>Share privately with the verified customer. It is displayed only once.</p><input readonly value='"+esc(password)+"'><p><a href='/index.php?page=master&tab=customers'>Back to customers</a></p></section>");
+ }
  const handled=await mutate(env,s,f);if(handled)return handled;
  const id=Number(f.get("id"));if(!Number.isSafeInteger(id)||id<1)return json({error:"Invalid customer"},400);
  const t=now();let q;
@@ -102,9 +113,11 @@ export default {
  if(request.method==="GET"&&url.pathname==="/health"){
  const row=await env.DB.prepare("SELECT version FROM japz_schema WHERE version=1").first();
  if(!row||row.version!==1)return json({database:"migration_required",authentication:"pending",ready:false},503);
- return json({service:"JAPZ Vision Pro",database:"connected",schema_version:1,authentication:"pending",master_configured:configured(env),ready:false});
+ return json({service:"JAPZ Vision Pro",database:"connected",schema_version:1,authentication:customer.enabled(env)?"customer_enabled":"pending",master_configured:configured(env),customer_email_configured:customer.mailReady(env),ready:customer.enabled(env)});
  }
  if(url.pathname==="/index.php"&&url.searchParams.get("page")==="master")return await master(env,request,url);
+ if(url.pathname==="/api.php")return await customer.api(env,request,url);
+ if(url.pathname==="/index.php"&&["register","forgot","resend","verify","reset"].includes(url.searchParams.get("page")))return await customer.web(env,request,url);
  return json({error:"Service not ready"},503);
  }catch{return json({error:"Service unavailable"},503);}
  }
