@@ -11,6 +11,11 @@ export function adminActions({db,now,random}){
  }
  return async function(env,s,f){
   const action=f.get("action"),id=number(f.get("id"),1,2147483647);
+  if(action==="db_plan_delete"||action==="db_mail_delete"){
+   if(!id||f.get("confirm")!=="DELETE")return redirect("database","Type DELETE to confirm.");
+   if(action==="db_plan_delete")return save(env,s,db(env,"DELETE FROM plans WHERE id=? AND NOT EXISTS(SELECT 1 FROM users WHERE plan_id=plans.id) AND NOT EXISTS(SELECT 1 FROM payment_requests WHERE plan_id=plans.id)",id),"Database plan deleted","#"+id,"database");
+   return save(env,s,db(env,"DELETE FROM mail_log WHERE id=?",id),"Email history entry deleted","#"+id,"database");
+  }
   if(action==="customer_create"){
    const name=clean(f.get("name"),100),email=clean(f.get("email"),254).toLowerCase();
    if(!name||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email===s.u.email)return redirect("customers","Enter a valid customer name and email.");
