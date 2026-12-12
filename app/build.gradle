@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' }
-def japzServer = (System.getenv('JAPZ_SERVER_URL') ?: '').trim()
+def japzServer = (System.getenv('JAPZ_SERVER_URL') ?: 'https://japz-vision-pro.japztechnology.workers.dev').trim()
 if (japzServer) {
     def u = new URI(japzServer)
     if (u.scheme != 'https' || !u.host || u.userInfo || u.query != null || u.fragment != null || !(japzServer ==~ /https:\/\/[A-Za-z0-9.\-]+(?::[0-9]+)?(?:\/[A-Za-z0-9_\-\/.]*)?/)) {
@@ -10,7 +10,7 @@ android {
     buildFeatures { buildConfig true }
     namespace 'com.japz.visionpro'
     compileSdk 35
-    defaultConfig { applicationId 'com.japz.visionpro'; minSdk 26; targetSdk 35; versionCode 13; versionName '10.3'; buildConfigField 'String', 'JAPZ_SERVER_URL', '"' + japzServer + '"' }
+    defaultConfig { applicationId 'com.japz.visionpro'; minSdk 26; targetSdk 35; versionCode 14; versionName '11.2'; buildConfigField 'String', 'JAPZ_SERVER_URL', '"' + japzServer + '"' }
     signingConfigs {
         release {
             if (System.getenv('JAPZ_KEYSTORE_PATH')) {
