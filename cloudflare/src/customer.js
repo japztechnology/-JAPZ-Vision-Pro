@@ -1,12 +1,12 @@
 // Cloud customer service. Deliberately separate from owner/admin sessions.
-export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail}){
+export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email}){
  const origin="https://japz-vision-pro.japztechnology.workers.dev",enc=new TextEncoder();
  const emailOf=x=>String(x??"").trim().toLowerCase();
  const validEmail=e=>e.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
  const validPassword=p=>typeof p==="string"&&p.length>=12&&p.length<=128;
  const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
  const enabled=env=>env.CUSTOMER_AUTH_ENABLED==="1"&&typeof env.CUSTOMER_PEPPER==="string"&&/^[a-f0-9]{64}$/.test(env.CUSTOMER_PEPPER);
- const mailReady=env=>enabled(env)&&!!env.RESEND_API_KEY&&!!env.MAIL_FROM;
+ const mailReady=env=>enabled(env)&&email.ready(env);
  const keyOf=async(env,p,salt)=>{
   const pepper=await crypto.subtle.importKey("raw",enc.encode(env.CUSTOMER_PEPPER),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
   const pre=await crypto.subtle.sign("HMAC",pepper,enc.encode(p));
@@ -31,10 +31,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail}){
  async function mail(env,u,purpose){
   if(!mailReady(env))return false;
   const raw=await token(env,u,purpose,1800),link=origin+"/index.php?page="+purpose+"&token="+raw;
-  let ok=false;
-  try{const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:env.MAIL_FROM,to:[u.email],subject:purpose==="verify"?"Verify your JAPZ account":"Reset your JAPZ password",text:"Open this link within 30 minutes: "+link+"\nIf you did not request this, ignore the message."})});ok=r.ok;}catch{}
-  await db(env,"INSERT INTO mail_log(recipient,kind,success,created_at) VALUES(?,?,?,?)",u.email,purpose,ok?1:0,now()).run();
-  return ok;
+  return email.send(env,purpose,u,link);
  }
  async function session(env,req){
   const raw=(req.headers.get("Authorization")||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
