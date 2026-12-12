@@ -49,6 +49,43 @@ await action({action:"profile_save",name:"Owner Test"});
 await action({action:"support_save",support_email:"support@example.invalid"});
 for(const tab of ["customers","plans","payments","activity","mail","database","settings","profile"])assert.match(await view(tab),/PRIMARY MASTER/,tab);
 const safe=await view("database&table=tokens");assert.doesNotMatch(safe,/PENDING_ONBOARDING|EXTERNAL_OWNER_SECRET|test-only-password-123/);
+
+assert.match(await view("admins"),/Initialize admin module/);
+await action({action:"staff_setup"});
+await action({action:"staff_setup"});
+const created=await worker.fetch(req({action:"staff_create",name:"Operator",email:"staff@example.invalid",view:"1",plans:"1",csrf},cookie),env);
+assert.equal(created.status,200);
+const staffPassword=(await created.text()).match(/readonly value="([a-f0-9]{40})"/)[1];
+const staffId=sqlite.prepare("SELECT id FROM staff_admins").get().id;
+assert.notEqual(sqlite.prepare("SELECT credential_hash FROM staff_admins").get().credential_hash,staffPassword);
+async function staffLogin(password){
+ const form=await worker.fetch(new Request(base),env),c=form.headers.get("Set-Cookie").split(";")[0],challenge=(await form.text()).match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
+ return worker.fetch(req({action:"login",email:"staff@example.invalid",password,login_csrf:challenge},c),env);
+}
+let staffRes=await staffLogin(staffPassword);assert.equal(staffRes.status,303);
+let staffCookie=staffRes.headers.get("Set-Cookie").split(";")[0];
+async function staffView(tab){return worker.fetch(new Request(base+"&tab="+tab,{headers:{Cookie:staffCookie}}),env)}
+const staffBody=await (await staffView("customers")).text();
+assert.match(staffBody,/Example Customer/);assert.doesNotMatch(staffBody,/Save name/);
+let staffCsrf=staffBody.match(/name="csrf" value="([a-f0-9]{64})"/)[1];
+assert.equal((await staffView("plans")).status,200);
+for(const tab of ["admins","payments","database","settings","profile"])assert.equal((await staffView(tab)).status,403);
+assert.equal((await worker.fetch(req({action:"staff_customer_edit",id:u.id,name:"Unauthorized",csrf:staffCsrf},staffCookie),env)).status,403);
+assert.equal((await worker.fetch(req({action:"staff_setup",csrf:staffCsrf},staffCookie),env)).status,403);
+await action({action:"staff_save",id:staffId,name:"Operator",edit:"1"});
+assert.match(await (await staffView("customers")).text(),/Secure owner sign in/);
+staffRes=await staffLogin(staffPassword);assert.equal(staffRes.status,303);staffCookie=staffRes.headers.get("Set-Cookie").split(";")[0];
+staffCsrf=(await (await staffView("customers")).text()).match(/name="csrf" value="([a-f0-9]{64})"/)[1];
+assert.equal((await worker.fetch(req({action:"staff_customer_edit",id:u.id,name:"Edited by staff",csrf:staffCsrf},staffCookie),env)).status,303);
+assert.equal(sqlite.prepare("SELECT name FROM users WHERE id=?").get(u.id).name,"Edited by staff");
+assert.equal((await worker.fetch(req({action:"delete",id:u.id,confirm:"DELETE",csrf:staffCsrf},staffCookie),env)).status,403);
+assert.equal((await worker.fetch(req({action:"staff_customer_disable",id:owner.id,csrf:staffCsrf},staffCookie),env)).status,303);
+assert.equal(sqlite.prepare("SELECT enabled FROM users WHERE id=?").get(owner.id).enabled,1);
+await action({action:"staff_disable",id:staffId});
+assert.match(await (await staffView("customers")).text(),/Secure owner sign in/);
+assert.equal((await staffLogin(staffPassword)).status,403);
+console.log("Delegated admin privileges, separate session and owner protections passed");
+
 await action({action:"delete",id:u.id,confirm:"DELETE"});
 assert.equal(sqlite.prepare("SELECT enabled,deleted_at FROM users WHERE id=?").get(u.id).enabled,0);
 assert.ok(sqlite.prepare("SELECT deleted_at FROM users WHERE id=?").get(u.id).deleted_at);
