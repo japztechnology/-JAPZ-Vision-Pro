@@ -74,6 +74,19 @@ function create_user(string $name,string $email,string $password,string $role='c
     catch(PDOException $e){if((string)$e->getCode()==='23000')throw new DomainException('Account already exists or Master is already configured.');throw $e;}
     return (int)db()->lastInsertId();
 }
+function master_create_customer(int $actor,string $name,string $email,string $password,string $confirm,bool $verified): int {
+    $owner=user($actor);
+    if(!$owner||$owner['role']!=='master'||!$owner['enabled']||!$owner['verified'])throw new DomainException('Master permission required.');
+    if(!$verified)throw new DomainException('Confirm independently verified identity and email ownership.');
+    if(!hash_equals($password,$confirm))throw new DomainException('Passwords do not match.');
+    rate('master-create',(string)$actor,30);
+    return atomic(function()use($actor,$name,$email,$password){
+        $id=create_user($name,$email,$password,'customer');
+        query('UPDATE users SET verified=1,enabled=1 WHERE id=?',[$id]);
+        audit($actor,'Master created verified customer','#'.$id);
+        return $id;
+    });
+}
 function authenticate(string $email,string $password,string $platform='web',string $version=''): array {
     rate_request('login',$email,10);$u=by_email($email);
     // Always do a password verification, including unknown accounts.

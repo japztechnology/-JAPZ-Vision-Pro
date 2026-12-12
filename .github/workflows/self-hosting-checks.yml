@@ -1,0 +1,24 @@
+name: Self-host PHP checks
+on:
+  push:
+    branches: [self-hosting-php]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  php:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, openssl
+          coverage: none
+      - run: php -l server/src/bootstrap.php
+      - run: php -l server/public/index.php
+      - run: php -l server/public/api.php
+      - run: php server/tests/smoke.php

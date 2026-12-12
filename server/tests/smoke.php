@@ -11,6 +11,14 @@ try{
     rejects(fn()=>create_user('Other','other@example.test','example-Master-123','master'),'Only one primary Master');
     rejects(fn()=>query('UPDATE users SET enabled=0 WHERE id=?',[$master]),'Master cannot be disabled');
     rejects(fn()=>query('DELETE FROM users WHERE id=?',[$master]),'Master cannot be deleted');
+    $direct=master_create_customer($master,'Direct customer','direct@example.test','direct-test-password-123','direct-test-password-123',true);
+    check(user($direct)['verified']===1&&user($direct)['enabled']===1,'Master-created customer is active');
+    check(authenticate('direct@example.test','direct-test-password-123','android','11.9')['id']===$direct,'Master-created customer can use Android API credentials');
+    rejects(fn()=>master_create_customer($direct,'Other','other@example.test','direct-test-password-123','direct-test-password-123',true),'Customer cannot create another customer');
+    rejects(fn()=>master_create_customer($master,'Duplicate','direct@example.test','another-test-password-123','another-test-password-123',true),'Duplicate email rejected');
+    rejects(fn()=>master_create_customer($master,'Unverified','unverified@example.test','direct-test-password-123','direct-test-password-123',false),'Identity confirmation required');
+    rejects(fn()=>master_create_customer($master,'Mismatch','mismatch@example.test','direct-test-password-123','different-test-password-123',true),'Matching password required');
+    check(authenticate('direct@example.test','direct-test-password-123')['id']===$direct,'Original password unchanged after duplicate attempt');
     $customer=register_customer('Test customer','customer@example.test','example-Customer-123');
     $u=authenticate('customer@example.test','example-Customer-123','android','10.0');
     check($u['role']==='customer'&&$u['platform']==='android'&&$u['app_version']==='10.0','Customer login records platform/version');

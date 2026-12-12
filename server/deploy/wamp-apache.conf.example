@@ -1,0 +1,20 @@
+# Example WampServer Apache virtual host. Replace domain and paths; use a trusted TLS certificate.
+# Enable mod_ssl, mod_setenvif and PHP in WampServer. Never serve the parent folder.
+<VirtualHost *:80>
+    ServerName vision.example.com
+    Redirect permanent / https://vision.example.com/
+</VirtualHost>
+<VirtualHost *:443>
+    ServerName vision.example.com
+    DocumentRoot "C:/japz/vision-server/public"
+    SSLEngine on
+    SSLCertificateFile "C:/japz/certs/fullchain.pem"
+    SSLCertificateKeyFile "C:/japz/certs/privkey.pem"
+    <Directory "C:/japz/vision-server/public">
+        Options -Indexes
+        AllowOverride None
+        Require all granted
+        DirectoryIndex index.php
+        SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1
+    </Directory>
+</VirtualHost>

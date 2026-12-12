@@ -1,0 +1,11 @@
+# JAPZ self-hosting development track
+This separate PHP backend is for Windows WampServer/Apache and Ubuntu/Nginx/PHP-FPM. Existing Cloudflare production and the existing signed Android apps are untouched. This is not yet a feature-parity release.
+- PHP 8.2+, PDO SQLite, OpenSSL, HTTPS and writable private persistent storage. WampServer's MySQL is not used in this initial PHP backend.
+- Copy server/config.example.php to server/config.local.php, set your HTTPS base URL and database path. Keep the private directory outside the public document root.
+- Create Primary Master with server/bin/create-master.php (see server/README.md). Master can now create verified customer accounts with email and a separate JAPZ password without SMTP. Public registration and email password reset still need working SMTP.
+- WampServer: use deploy/wamp-apache.conf.example as a template; set real paths/certificates, enable Apache SSL, PHP, PDO SQLite and OpenSSL, then test the Apache config.
+- Ubuntu: install Nginx, a supported PHP-FPM version, php-sqlite3, php-cli, php-mbstring and Composer as needed; use deploy/ubuntu-nginx.conf.example. Adjust PHP-FPM socket to the installed version, certificate paths and domain. Set the PHP-FPM user to have read access to private configuration and write access only to the private SQLite directory. Test nginx -t before reloading.
+- Keep database and config files outside public/. Use a trusted certificate; no TLS validation bypass. Use consistent SQLite backups and restrict access via firewall/VPN as appropriate.
+- Run php server/tests/smoke.php. Health endpoint: /api.php?action=health. Master web login: /index.php?page=master. JSON customer API: /api.php?action=login, me, logout.
+- Existing customer APK is built for the Cloudflare HTTPS URL; Master APK uses the same fixed official URL. For final self-hosted APK delivery, implement trusted server endpoint configuration or produce signed deployment-specific builds for both apps. Do not point the old APK at an untrusted server or change certificate checks.
+- Cloudflare and PHP databases are independent; no migration, automatic synchronization, MySQL support or complete UI parity is claimed. Final integration tests and actual WampServer/Nginx installations remain required. Final ZIP will only be packaged on explicit request after completion.
