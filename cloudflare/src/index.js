@@ -7,15 +7,19 @@ const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 const hash=async s=>hex(await crypto.subtle.digest("SHA-256",enc.encode(s)));
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const db=(env,sql,...args)=>env.DB.prepare(sql).bind(...args);
-const configured=env=>typeof env.MASTER_EMAIL==="string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.MASTER_EMAIL) && env.MASTER_EMAIL.length<=254 && /^[a-f0-9]{64}$/.test(env.MASTER_ACCESS_KEY??"");
+const validPassword=p=>typeof p==="string"&&p.length>=12&&p.length<=128&&!p.includes(String.fromCharCode(0)) ;
+const configured=env=>typeof env.MASTER_EMAIL==="string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.MASTER_EMAIL.trim()) && env.MASTER_EMAIL.trim().length<=254 && validPassword(env.MASTER_PASSWORD);
 const ownerEmail=env=>env.MASTER_EMAIL.trim().toLowerCase();
-const sessionHash=(env,token)=>hash("master-session:"+env.MASTER_ACCESS_KEY+":"+token);
+const sessionHash=async(env,token)=>{
+ const key=await crypto.subtle.importKey("raw",enc.encode(env.MASTER_PASSWORD),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return hex(await crypto.subtle.sign("HMAC",key,enc.encode("master-session-v2:"+token)));
+};
 const csrf=token=>hash("master-csrf:"+token);
 const cookie=(token,age)=>"__Host-japz_master="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
 function page(title,body,status=200,extra={}){
  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+'</title><style>*{box-sizing:border-box}body{margin:0;background:#101114;color:#eee;font:15px system-ui,sans-serif}main{max-width:960px;margin:auto;padding:24px 16px}h1{color:#e8c36a;font-size:25px}h2{font-size:18px}section{background:#202227;padding:18px;border:1px solid #3c3d42;border-radius:14px;margin:12px 0}label{display:block;color:#e8c36a;margin:12px 0 4px}input,button{font:inherit;width:100%;padding:12px;border-radius:8px;border:1px solid #575757}input{background:#111;color:#eee}button{background:#e8c36a;color:#121212;font-weight:700;margin-top:10px}button.danger{background:#542b2b;color:#fff}a{color:#e8c36a}small,p{overflow-wrap:anywhere}small{color:#bbb}.stats{display:flex;gap:12px;flex-wrap:wrap}.stats section{flex:1;min-width:110px}form.inline{display:inline-block;min-width:100px;margin-right:8px}form.inline button{width:auto}.muted{color:#b0b0b0}</style><main><h1>JAPZ MASTER CONSOLE</h1><p class="muted">PRIMARY OWNER · PRIVATE ADMINISTRATION</p>'+body+'</main></html>',{status,headers:{...headers,"Content-Type":"text/html; charset=utf-8",...extra}});
 }
-function login(message="",status=200){const challenge=random();return page("Master sign in",'<section><h2>Secure owner sign in</h2><p>'+esc(message)+'</p><form method="post" action="/index.php?page=master"><input type="hidden" name="action" value="login"><input type="hidden" name="login_csrf" value="'+challenge+'"><label>Email</label><input name="email" type="email" required maxlength="254" autocomplete="username"><label>Private access key</label><input name="key" type="password" required minlength="64" maxlength="64" autocomplete="current-password"><button>Sign in</button></form><small>Use the owner email and randomly generated access key stored in Cloudflare Secrets.</small></section>',status,{"Set-Cookie":"__Host-japz_login="+challenge+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600"});}
+function login(message="",status=200){const challenge=random();return page("Master sign in",'<section><h2>Secure owner sign in</h2><p>'+esc(message)+'</p><form method="post" action="/index.php?page=master"><input type="hidden" name="action" value="login"><input type="hidden" name="login_csrf" value="'+challenge+'"><label>Email</label><input name="email" type="email" required maxlength="254" autocomplete="username"><label>Password</label><input name="password" type="password" required minlength="12" maxlength="128" autocomplete="current-password"><button>Sign in</button></form><small>Use your Master email and password configured in Cloudflare Secrets.</small></section>',status,{"Set-Cookie":"__Host-japz_login="+challenge+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600"});}
 function redirect(token,age=3600){return new Response(null,{status:303,headers:{...headers,Location:"/index.php?page=master","Set-Cookie":cookie(token,age)}});}
 async function rate(env,req,kind,max=8){
  const key=await hash(kind+":"+(req.headers.get("CF-Connecting-IP")||"unknown"));
@@ -31,16 +35,17 @@ async function session(env,req){
  return u?{u,token,digest}:null;
 }
 async function signIn(env,req,f){
- if(!await rate(env,req,"master-login"))return login("Too many attempts. Try again later.",429);
- const email=String(f.get("email")||"").trim().toLowerCase(),key=String(f.get("key")||"");
- // Access key is 256 bits of cryptographically random entropy, never a human password.
+ if(!await rate(env,req,"master-password-login"))return login("Too many attempts. Try again later.",429);
+ const email=String(f.get("email")||"").trim().toLowerCase(),password=String(f.get("password")||"");
+ if(!validPassword(password))return login("Sign-in failed.",403);
+ // Compare the runtime-only owner password without logging or storing it in D1.
  // HMAC verification uses the native cryptographic primitive rather than a string comparison.
- const input=await crypto.subtle.importKey("raw",enc.encode(key||"invalid"),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
- const secret=await crypto.subtle.importKey("raw",enc.encode(env.MASTER_ACCESS_KEY),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
- const data=enc.encode("JAPZ master credential v1");
+ const input=await crypto.subtle.importKey("raw",enc.encode(password),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+ const secret=await crypto.subtle.importKey("raw",enc.encode(env.MASTER_PASSWORD),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const data=enc.encode("JAPZ master password v2");
  const expected=await crypto.subtle.sign("HMAC",secret,data);
  if(!await crypto.subtle.verify("HMAC",input,expected,data)||email!==ownerEmail(env))return login("Sign-in failed.",403);
- await db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,'EXTERNAL_RANDOM_SECRET','master',1,1,?)",email,"Primary Master",now()).run();
+ await db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,'EXTERNAL_OWNER_SECRET','master',1,1,?)",email,"Primary Master",now()).run();
  const u=await db(env,"SELECT id,auth_epoch FROM users WHERE role='master' AND enabled=1 AND verified=1 AND email=?",email).first();
  if(!u)return login("Owner configuration conflict. Contact the administrator.",503);
  const token=random(),digest=await sessionHash(env,token),t=now();
@@ -66,7 +71,7 @@ async function dashboard(env,s,url){
  return page("Private Master Console",body);
 }
 async function master(env,req,url){
- if(!configured(env))return page("Owner setup required","<section><h2>Owner setup required</h2><p>Configure MASTER_EMAIL and MASTER_ACCESS_KEY in Worker runtime secrets. No default owner password exists.</p></section>",503);
+ if(!configured(env))return page("Owner setup required","<section><h2>Owner setup required</h2><p>Configure MASTER_EMAIL and MASTER_PASSWORD in Worker runtime secrets (12–128 characters). No default owner password exists.</p></section>",503);
  if(req.method==="GET"){const s=await session(env,req);return s?dashboard(env,s,url):login();}
  if(req.method!=="POST")return json({error:"Method not allowed"},405);
  // Same-origin form submissions may omit Origin or send "null" under no-referrer.
