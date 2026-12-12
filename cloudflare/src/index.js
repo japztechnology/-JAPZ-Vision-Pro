@@ -5,7 +5,7 @@ import {staffModule} from "./staff.js";
 import {adminPages} from "./admin-pages.js";
 import {adminActions} from "./admin-actions.js";
 // Private owner console, compatible with the existing JavaScript-disabled Master APK.
-const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
+const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-G6/OvrIRsLM1T/XHGnKoZxIP4eYVD2JYv3s4l9XWC74='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8"}});
 const enc=new TextEncoder(), now=()=>Math.floor(Date.now()/1000);
 const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,"0")).join("");
@@ -103,7 +103,7 @@ async function master(env,req,url){
   if(!name||name.length>100)return bad("Enter a customer name of 1–100 characters.");
   if(address.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))return bad("Enter a valid Gmail or other email address.");
   if(address===ownerEmail(env))return bad("The Master email cannot be used for a customer account.");
-  if(!validPassword(password))return bad("Choose a new JAPZ password containing 12–128 characters.");
+  if(!validPassword(password))return bad("Choose a new password containing 12–128 characters.");
   if(password!==f.get("password_confirm"))return bad("The two passwords do not match.");
   if(f.get("confirm")!=="VERIFIED")return bad("Confirm that you have independently verified the customer identity and control of this email.");
   if(!await rate(env,req,"master-create-customer",30))return bad("Too many account creation attempts. Try again later.",429);
@@ -115,7 +115,7 @@ async function master(env,req,url){
    const ph=await customer.passwordHash(env,password),t=now();
    const q=old?db(env,"UPDATE users SET name=?,password_hash=?,enabled=1,verified=1,auth_epoch=auth_epoch+1 WHERE id=? AND email=? AND role='customer' AND deleted_at IS NULL AND enabled=0 AND verified=0 AND password_hash='PENDING_ONBOARDING'",name,ph,old.id,address):db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,?,'customer',1,1,?)",address,name,ph,t);
    const r=await env.DB.batch([q,db(env,"INSERT INTO audit(user_id,event,detail,created_at) SELECT ?,'Master created verified customer',?,? WHERE changes()>0",s.u.id,address,t)]);
-   return back(r[0].meta.changes?"Customer account saved and activated. Customer can now sign in using the chosen JAPZ password.":"Account already exists or changed. No account was overwritten.");
+   return back(r[0].meta.changes?"Customer account saved and activated. Customer can now sign in using the chosen password.":"Account already exists or changed. No account was overwritten.");
   }catch(e){
    // Do not log passwords, request bodies, hashes or secret values.
    console.error("Master customer creation failed",e?.name||"Error");
@@ -158,7 +158,7 @@ export default {
  if(request.method==="GET"&&url.pathname==="/health"){
  const row=await env.DB.prepare("SELECT version FROM japz_schema WHERE version=1").first();
  if(!row||row.version!==1)return json({database:"migration_required",authentication:"pending",ready:false},503);
- return json({service:"JAPZ Vision Pro",backend_revision:"customer-create-r3-auto",database:"connected",schema_version:1,authentication:customer.enabled(env)?"customer_enabled":"pending",master_configured:configured(env),customer_email_configured:await customer.mailReady(env),ready:customer.enabled(env)});
+ return json({service:"JAPZ Vision Pro",backend_revision:"customer-directory-r4",database:"connected",schema_version:1,authentication:customer.enabled(env)?"customer_enabled":"pending",master_configured:configured(env),customer_email_configured:await customer.mailReady(env),ready:customer.enabled(env)});
  }
  if(url.pathname==="/index.php"&&url.searchParams.get("page")==="master")return await master(env,request,url);
  if(url.pathname==="/api.php")return await customer.api(env,request,url);
