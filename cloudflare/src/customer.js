@@ -6,7 +6,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
  const validPassword=p=>typeof p==="string"&&p.length>=12&&p.length<=128;
  const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
  const enabled=env=>env.CUSTOMER_AUTH_ENABLED==="1"&&typeof env.CUSTOMER_PEPPER==="string"&&/^[a-f0-9]{64}$/.test(env.CUSTOMER_PEPPER);
- const mailReady=env=>enabled(env)&&email.ready(env);
+ const mailReady=async env=>enabled(env)&&await email.ready(env);
  const keyOf=async(env,p,salt)=>{
   const pepper=await crypto.subtle.importKey("raw",enc.encode(env.CUSTOMER_PEPPER),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
   const pre=await crypto.subtle.sign("HMAC",pepper,enc.encode(p));
@@ -29,7 +29,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   return raw;
  }
  async function mail(env,u,purpose){
-  if(!mailReady(env))return false;
+  if(!await mailReady(env))return false;
   const raw=await token(env,u,purpose,1800),link=origin+"/index.php?page="+purpose+"&token="+raw;
   return email.send(env,purpose,u,link);
  }
@@ -52,7 +52,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   return json({token:raw,expires_in:86400,user:await publicUser(env,u.id)});
  }
  async function register(env,req,d){
-  if(!mailReady(env))return json({error:"Public registration is unavailable"},503);
+  if(!await mailReady(env))return json({error:"Public registration is unavailable"},503);
   if(!await rate(env,req,"customer-register",3))return json({error:"Too many attempts"},429);
   const email=emailOf(d.email),name=String(d.name||"").trim(),password=d.password;
   if(!validEmail(email)||email===ownerEmail(env)||!name||name.length>100||!validPassword(password))return json({error:"Enter a valid email, name and 12-character or longer password"},400);
@@ -62,7 +62,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   return json({message:"If eligible, a verification email will be sent."},201);
  }
  async function requestLink(env,req,d,purpose){
-  if(!mailReady(env))return json({error:"Email service unavailable"},503);
+  if(!await mailReady(env))return json({error:"Email service unavailable"},503);
   if(!await rate(env,req,"customer-"+purpose,4))return json({error:"Too many attempts"},429);
   const email=emailOf(d.email);
   if(validEmail(email)){const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND verified=?",email,purpose==="verify"?0:1).first();if(u&&String(u.password_hash).startsWith("p1:"))await mail(env,u,purpose);}
@@ -97,7 +97,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   if(!enabled(env))return page("Customer service","<section>Customer service is not enabled.</section>",503);
   const p=url.searchParams.get("page");
   if(!["register","forgot","resend","verify","reset"].includes(p))return json({error:"Unknown operation"},404);
-  if(!mailReady(env))return page("Email unavailable","<section>Customer email service is not configured.</section>",503);
+  if(!await mailReady(env))return page("Email unavailable","<section>Customer email service is not configured.</section>",503);
   const rawToken=url.searchParams.get("token")||"";
   if(req.method==="GET"){
    if(p==="register")return page("Customer registration",'<section><h2>JAPZ customer registration</h2>'+form(p,input("Name","name")+input("Email","email","email")+input("Password (12 characters minimum)","password","password"),"Create account")+'</section>');
