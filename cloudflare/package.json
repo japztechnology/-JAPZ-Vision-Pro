@@ -1,0 +1,8 @@
+{
+  "name": "japz-vision-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/health_test.mjs && python3 tests/schema_test.py"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "japz-vision-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "japz-vision-db",
+      "database_id": "REPLACE_WITH_DATABASE_UUID",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

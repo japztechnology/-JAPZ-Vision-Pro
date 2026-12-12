@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import worker from "../src/index.js";
+const req=(path,method="GET")=>new Request("https://test.invalid"+path,{method});
+const env={DB:{prepare:()=>({first:async()=>({version:1})})}};
+let res=await worker.fetch(req("/health"),env);
+assert.equal(res.status,200);assert.equal((await res.json()).ready,false);
+assert.equal((await worker.fetch(req("/health"),{})).status,503);
+assert.equal((await worker.fetch(req("/health"),{DB:{prepare:()=>({first:async()=>null})}})).status,503);
+assert.equal((await worker.fetch(req("/api.php?action=login","POST"),env)).status,503);
+console.log("Health and fail-closed routes passed");
