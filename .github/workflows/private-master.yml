@@ -52,11 +52,11 @@ jobs:
           APK=master/build/outputs/apk/release/master-release.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           mkdir -p delivery
-          openssl cms -encrypt -binary -aes-256-cbc -in "$APK" -outform DER -out delivery/JAPZ-Master-12.1.apk.cms master/delivery-cert.pem
+          openssl cms -encrypt -binary -aes-256-cbc -in "$APK" -outform DER -out delivery/JAPZ-Master-12.2.apk.cms master/delivery-cert.pem
           sha256sum "$APK" | awk '{print $1}' > delivery/APK-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-Master-12.1-encrypted
+          name: JAPZ-Master-12.2-encrypted
           path: delivery/
           if-no-files-found: error
           retention-days: 7
