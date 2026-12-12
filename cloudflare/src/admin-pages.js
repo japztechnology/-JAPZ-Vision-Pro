@@ -1,7 +1,7 @@
 // Responsive owner console; works in the existing JavaScript-disabled APK.
 export function adminPages({db,esc,now,page,csrf,configured}){
  const base="/index.php?page=master",E=esc;
- const tabs=[["dashboard","Overview"],["customers","Customers"],["plans","Membership plans"],["payments","Payments & refunds"],["activity","Activity log"],["mail","Email history"],["database","Database view"],["settings","Settings"],["profile","My profile"]];
+ const tabs=[["dashboard","Overview"],["customers","Customers"],["plans","Membership plans"],["payments","Payments & refunds"],["activity","Activity log"],["mail","Email history"],["database","Database view"],["settings","Settings"],["profile","My profile"],["admins","Administrators"]];
  const currencies=["AED","INR","USD","EUR","GBP","SAR"];
  const date=v=>v?new Date(Number(v)*1000).toISOString().replace("T"," ").slice(0,16)+" UTC":"—";
  const money=(n,c)=>E(c)+" "+(Number(n)/100).toFixed(2);
