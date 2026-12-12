@@ -119,6 +119,29 @@ const unused=sqlite.prepare("SELECT id FROM plans WHERE name='Unused test plan'"
 await action({action:"db_plan_delete",id:unused,confirm:"DELETE"});
 assert.equal(sqlite.prepare("SELECT id FROM plans WHERE id=?").get(unused),undefined);
 console.log("Role separation, independent permissions, and protected database deletion passed");
+const staffPasswordPage=await view("admins&group=staff");
+assert.match(staffPasswordPage,/id="staff-create-pw" type="password"/);
+assert.match(staffPasswordPage,/id="staff-create-confirm" type="password"/);
+assert.match(staffPasswordPage,/data-password-toggle="staff-create-pw"/);
+const chosenStaff={action:"staff_create",account_role:"staff",name:"Password Test Staff",email:"password-staff@example.invalid",view:"1",password:"chosen-test-password-2026",password_confirm:"chosen-test-password-2026"};
+await action({...chosenStaff,password_confirm:"wrong"});
+assert.equal(sqlite.prepare("SELECT id FROM staff_admins WHERE email=?").get(chosenStaff.email),undefined);
+await action(chosenStaff);
+const chosenRow=sqlite.prepare("SELECT id,credential_hash FROM staff_admins WHERE email=?").get(chosenStaff.email);
+assert.match(chosenRow.credential_hash,/^p2:[a-f0-9]{64}:[a-f0-9]{64}$/);
+assert.doesNotMatch(await view("admins&group=staff"),/chosen-test-password-2026/);
+async function chosenStaffLogin(password){
+ const form=await worker.fetch(new Request(base),env),c=form.headers.get("Set-Cookie").split(";")[0],challenge=(await form.text()).match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
+ return worker.fetch(new Request(base,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Cookie:c,Origin:origin,"CF-Connecting-IP":"192.0.2.201"},body:new URLSearchParams({action:"login",email:chosenStaff.email,password,login_csrf:challenge})}),env);
+}
+const chosenLogin=await chosenStaffLogin(chosenStaff.password);assert.equal(chosenLogin.status,303);
+const chosenCookie=chosenLogin.headers.get("Set-Cookie").split(";")[0];
+await action({action:"staff_reset",id:chosenRow.id,group:"staff",password:"replacement-test-password-2026",password_confirm:"replacement-test-password-2026"});
+assert.match(await (await worker.fetch(new Request(base,{headers:{Cookie:chosenCookie}}),env)).text(),/Secure owner sign in/);
+assert.equal((await chosenStaffLogin(chosenStaff.password)).status,403);
+assert.equal((await chosenStaffLogin("replacement-test-password-2026")).status,303);
+console.log("Owner-chosen staff passwords, reset and session revocation passed");
+
 
 console.log("Delegated admin privileges, separate session and owner protections passed");
 
