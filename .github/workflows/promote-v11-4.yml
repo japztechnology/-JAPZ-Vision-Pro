@@ -1,0 +1,24 @@
+name: Publish approved V11.4 customer update
+on:
+  push:
+    branches: [v10-backend]
+    paths: ['.github/workflows/promote-v11-4.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify existing published customer release and mark latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view v11.4 --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,assets --jq '(.tagName == "v11.4") and (.isDraft == false) and ([.assets[].name] | index("JAPZ-Vision-Pro-Android.apk") != null) and ([.assets[].name] | index("SHA256SUMS.txt") != null)' | grep -qx true
+          mkdir release
+          gh release download v11.4 --repo "$GITHUB_REPOSITORY" --pattern JAPZ-Vision-Pro-Android.apk --pattern SHA256SUMS.txt --dir release
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          gh release edit v11.4 --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --title "JAPZ Vision Pro 11.4 - Android" --notes "Signed Android customer update: improved QR scanning, gallery QR import and permanent JAPZ branding. Existing compatible installations can update in place. Cloud customer login requires live backend configuration. Physical-device testing remains pending. Windows and private Master APK are not included."
+          gh release view v11.4 --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,assets
