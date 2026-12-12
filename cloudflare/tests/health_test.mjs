@@ -19,3 +19,22 @@ assert.equal((await worker.fetch(post("action=disable&id=1"),ownerEnv)).status,4
 assert.equal((await worker.fetch(post("action=login&email=owner%40example.invalid&key=invalid"),ownerEnv)).status,403);
 assert.equal((await worker.fetch(req("/api.php?action=login","POST"),ownerEnv)).status,503);
 console.log("Master setup gate, login form, invalid key, CSRF and customer API gating passed");
+
+const getForm=await worker.fetch(req("/index.php?page=master"),ownerEnv);
+const formText=await getForm.text();
+const challenge=formText.match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
+const cookie=getForm.headers.get("Set-Cookie").split(";")[0];
+assert.equal(cookie,"__Host-japz_login="+challenge);
+const loginPost=(origin,token=challenge,cookies=cookie,site)=>new Request("https://test.invalid/index.php?page=master",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",...(origin===undefined?{}:{Origin:origin}),...(site?{"Sec-Fetch-Site":site}:{}),Cookie:cookies},body:new URLSearchParams({action:"login",email:"owner@example.invalid",key:"invalid",login_csrf:token})});
+for(const origin of [undefined,"null","https://test.invalid"]){
+ const result=await worker.fetch(loginPost(origin),ownerEnv);
+ assert.equal(result.status,403);assert.match(await result.text(),/Sign-in failed/);
+}
+for(const result of [await worker.fetch(loginPost("https://evil.invalid"),ownerEnv),await worker.fetch(loginPost("null",challenge,cookie,"cross-site"),ownerEnv)]){
+ assert.equal(result.status,403);assert.equal((await result.json()).error,"Origin rejected");
+}
+for(const request of [loginPost("null","wrong"),loginPost(undefined,challenge,"")]){
+ const result=await worker.fetch(request,ownerEnv);
+ assert.equal(result.status,403);assert.match(await result.text(),/Session expired/);
+}
+console.log("Missing/null Origin, login CSRF and foreign-origin rejection passed");
