@@ -130,6 +130,22 @@ assert.match(await revokedWorkspace.text(),/Access unavailable/);
 await action({action:"enable",id:u.id});
 assert.equal((await api("me",{},auth.token)).status,401);
 console.log("Customer provisioning, password login, session isolation and revocation passed");
+const direct={action:"customer_create_direct",name:"Direct Customer",email:"direct@example.invalid",password:"direct-test-pass-123",password_confirm:"direct-test-pass-123",confirm:"VERIFIED",csrf};
+const directReq=(data,sessionCookie=cookie)=>worker.fetch(req(data,sessionCookie),customerEnv);
+assert.equal((await directReq(direct,"")).status,403);
+assert.equal((await directReq({...direct,confirm:""})).status,400);
+assert.equal((await directReq({...direct,password_confirm:"wrong"})).status,400);
+assert.equal((await directReq({...direct,email:env.MASTER_EMAIL})).status,400);
+assert.equal((await directReq(direct)).status,303);
+const createdDirect=sqlite.prepare("SELECT * FROM users WHERE email=?").get(direct.email);
+assert.equal(createdDirect.enabled,1);assert.equal(createdDirect.verified,1);assert.notEqual(createdDirect.password_hash,direct.password);
+assert.equal((await directReq({...direct,password:"another-test-pass-456",password_confirm:"another-test-pass-456"})).status,303);
+assert.equal(sqlite.prepare("SELECT password_hash FROM users WHERE email=?").get(direct.email).password_hash,createdDirect.password_hash);
+const directLogin=await worker.fetch(new Request(origin+"/api.php?action=login",{method:"POST",headers:{"Content-Type":"application/json","CF-Connecting-IP":"192.0.2.91"},body:JSON.stringify({email:direct.email,password:direct.password,platform:"android",version:"11.9"})}),customerEnv);
+assert.equal(directLogin.status,200);assert.equal((await directLogin.json()).user.email,direct.email);
+assert.doesNotMatch(await view("customers"),/direct-test-pass-123/);
+console.log("Master-created customer immediate login, confirmation, duplicate protection and password confidentiality passed");
+
 
 
 const emailView=await view("email");

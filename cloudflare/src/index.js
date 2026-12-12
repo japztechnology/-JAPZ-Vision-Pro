@@ -95,6 +95,15 @@ async function master(env,req,url){
   const r=await db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,?,'customer',1,1,?)",address,name,ph,now()).run();
   return new Response(null,{status:303,headers:{...headers,Location:"/index.php?page=master&tab=customers&notice="+encodeURIComponent(r.meta.changes?"Local test customer created.":"Account already exists. No changes made.")}});
  }
+ if(action==="customer_create_direct"){
+  if(env.LOCAL_WORKSPACE==="1"||!customer.enabled(env))return page("Customer service disabled","<section>Enable the online customer service and configure the customer pepper in Cloudflare first. <a href='/index.php?page=master&tab=customers'>Back</a></section>",503);
+  const address=String(f.get("email")||"").trim().toLowerCase(),name=String(f.get("name")||"").trim(),password=String(f.get("password")||"");
+  if(!await rate(env,req,"master-create-customer",30))return json({error:"Too many account creation attempts. Try again later."},429);
+  if(address===ownerEmail(env)||address.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)||!name||name.length>100||!validPassword(password)||password!==f.get("password_confirm")||f.get("confirm")!=="VERIFIED")return page("Check account details","<section>Enter a valid customer name, email and matching JAPZ passwords (12–128 characters). Confirm you have independently verified the customer's email and identity. <a href='/index.php?page=master&tab=customers'>Back to customers</a></section>",400);
+  const ph=await customer.passwordHash(env,password),t=now();
+  const r=await env.DB.batch([db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,?,'customer',1,1,?)",address,name,ph,t),db(env,"INSERT INTO audit(user_id,event,detail,created_at) SELECT ?,'Master created verified customer',?,? WHERE changes()>0",s.u.id,address,t)]);
+  return new Response(null,{status:303,headers:{...headers,Location:"/index.php?page=master&tab=customers&notice="+encodeURIComponent(r[0].meta.changes?"Customer account created. Customer can sign in with the chosen JAPZ password.":"Email already exists. Existing account was not changed.")}});
+ }
  const emailHandled=await email.mutate(env,s,f,req);if(emailHandled)return emailHandled;
  const staffHandled=await staff.ownerAction(env,s,f);if(staffHandled)return staffHandled;
  if(action==="logout"){await db(env,"DELETE FROM tokens WHERE hash=?",s.digest).run();return redirect("",0);}
