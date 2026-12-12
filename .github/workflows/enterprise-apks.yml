@@ -2,7 +2,7 @@ name: Public customer APK (signed)
 on:
   workflow_dispatch:
   push:
-    branches: [v10-backend]
+    branches: [v10-backend, customer-v12.7-auth]
 permissions:
   contents: read
 jobs:
