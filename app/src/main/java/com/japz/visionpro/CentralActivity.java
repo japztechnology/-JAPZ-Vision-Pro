@@ -27,9 +27,10 @@ public final class CentralActivity extends Activity {
   boolean recovery="register".equals(requested)||"forgot".equals(requested);
   autoFingerprint=!recovery&&!signedOut&&!resetNotice&&BiometricAccess.enabled(this);
   render(recovery?requested:autoFingerprint?"fingerprint":"login",address==null?"":address);
-  if(resetNotice)status.setText("Request a six-digit security code to reset your password.");else if(signedOut)status.setText("You signed out securely.");else if(getIntent().getBooleanExtra("locked",false))status.setText("Workspace locked. Authenticate to continue.");
-  if(!autoFingerprint)UpdateChecker.check(this,false);else if(getIntent().getBooleanExtra("retry_only",false)){autoFingerprint=false;status.setText("Connection unavailable. Tap fingerprint to try again.");}
+  if(resetNotice)status.setText("Request a six-digit security code to reset your password.");else if(signedOut)status.setText("You signed out securely.");else if(getIntent().getBooleanExtra("signed_out_pages",false))status.setText("Workspace closed. Fingerprint unlock remains enabled.");else if(getIntent().getBooleanExtra("locked",false))status.setText("Workspace locked. Authenticate to continue.");
+  if(!autoFingerprint)UpdateChecker.check(this,false);else if(getIntent().getBooleanExtra("signed_out_pages",false)){autoFingerprint=false;}else if(getIntent().getBooleanExtra("retry_only",false)){autoFingerprint=false;status.setText("Connection unavailable. Tap fingerprint to try again.");}
  }
+ @Override protected void onStop(){super.onStop();if("fingerprint".equals(mode)&&BiometricAccess.enabled(this)&&!busy){autoFingerprint=true;autoAttempted=false;}}
  @Override protected void onPostResume(){super.onPostResume();requestAutomaticFingerprint();}
  @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)requestAutomaticFingerprint();}
  private void requestAutomaticFingerprint(){
