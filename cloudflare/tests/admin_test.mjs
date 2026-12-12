@@ -134,6 +134,46 @@ await action({action:"mail_restore",template:"verify"});
 assert.match(await view("email&template=verify"),/Verify your JAPZ account/);
 console.log("Email settings, safe preview, template restore and mocked test delivery passed");
 
+
+const smtpEnv={...env,SMTP_PASSWORD:"test-only-smtp-secret"};
+let smtpSave=await worker.fetch(req({action:"mail_smtp",mode:"smtp",host:"smtp.gmail.com",port:"465",username:"sender@example.invalid",from:"sender@example.invalid",csrf},cookie),smtpEnv);
+assert.equal(smtpSave.status,303);
+const savedSmtp=JSON.parse(sqlite.prepare("SELECT value FROM settings WHERE key='mail_smtp_profile'").get().value);
+assert.equal(savedSmtp.mode,"smtp");assert.equal(savedSmtp.host,"smtp.gmail.com");
+assert.ok(!JSON.stringify(savedSmtp).includes(smtpEnv.SMTP_PASSWORD));
+const smtpView=await worker.fetch(new Request(base+"&tab=email",{headers:{Cookie:cookie}}),smtpEnv);
+const smtpBody=await smtpView.text();
+assert.match(smtpBody,/Credentials configured/);assert.match(smtpBody,/SMTP username/);assert.doesNotMatch(smtpBody,/test-only-smtp-secret/);
+await worker.fetch(req({action:"mail_smtp",mode:"smtp",host:"attacker.example.invalid",port:"465",username:"sender@example.invalid",from:"sender@example.invalid",csrf},cookie),smtpEnv);
+assert.equal(JSON.parse(sqlite.prepare("SELECT value FROM settings WHERE key='mail_smtp_profile'").get().value).host,"smtp.gmail.com");
+await action({action:"mail_save",template:"verify",subject:"Verification",body:"Hello {{name}}",button:"Verify email",theme:"light"});
+assert.match(await view("email&template=verify"),/#f1ede4/);
+assert.equal((await worker.fetch(new Request(origin+"/brand/logo.webp"),env)).headers.get("Content-Type"),"image/webp");
+const {smtpConfig,sendSMTP,mime}=await import("../src/smtp.js");
+const config=smtpConfig(smtpEnv,savedSmtp);
+assert.equal(config.ready,true);assert.equal(smtpConfig(smtpEnv,{...savedSmtp,port:25}).ready,false);
+assert.equal(smtpConfig(smtpEnv,{...savedSmtp,host:"localhost"}).ready,false);
+assert.equal(smtpConfig(smtpEnv,{...savedSmtp,from:"x@example.invalid\r\nBcc:y@example.invalid"}).ready,false);
+const msg={subject:"JAPZ test",text:"Hello",html:"<p>Hello</p>"};
+assert.match(mime(msg,config.from,"JAPZ","owner@example.invalid"),/multipart\/alternative/);
+const encoder=new TextEncoder(),decoder=new TextDecoder();
+function mockSocket(replies,commands,upgrade){
+ let index=0;
+ return {readable:{getReader(){return {read:async()=>index<replies.length?{done:false,value:encoder.encode(replies[index++])}:{done:true},releaseLock(){}}}},writable:{getWriter(){return {write:async b=>{commands.push(decoder.decode(b));},releaseLock(){}}}},close:async()=>{},startTls:upgrade};
+}
+const commands=[];
+const replies=["220 ready\r\n","250-local\r\n250 AUTH PLAIN LOGIN\r\n","235 authenticated\r\n","250 sender\r\n","250 recipient\r\n","354 data\r\n","250 accepted\r\n","221 bye\r\n"];
+assert.equal(await sendSMTP(config,msg,"JAPZ","owner@example.invalid",(addr,opt)=>{assert.equal(addr.port,465);assert.equal(opt.secureTransport,"on");return mockSocket(replies,commands);}),true);
+assert.match(commands[1],/^AUTH PLAIN /);assert.match(commands[5],/multipart\/alternative/);
+const pre=[],post=[];
+const upgraded=mockSocket(replies.slice(1),post);
+assert.equal(await sendSMTP({...config,port:587},msg,"JAPZ","owner@example.invalid",(addr,opt)=>{assert.equal(opt.secureTransport,"starttls");return mockSocket(["220 ready\r\n","250-local\r\n250 STARTTLS\r\n","220 upgrade\r\n"],pre,()=>upgraded)}),true);
+assert.deepEqual(pre,["EHLO japz-vision-pro.workers.dev\r\n","STARTTLS\r\n"]);assert.match(post[1],/^AUTH PLAIN /);
+const insecure=[];
+await assert.rejects(sendSMTP({...config,port:587},msg,"JAPZ","owner@example.invalid",()=>mockSocket(["220 ready\r\n","250 AUTH LOGIN\r\n"],insecure)),/does not offer STARTTLS/);
+assert.equal(insecure.length,1);
+console.log("SMTP configuration, encrypted transport negotiation, MIME, branded preview and secret isolation passed");
+
 await action({action:"delete",id:u.id,confirm:"DELETE"});
 assert.equal(sqlite.prepare("SELECT enabled,deleted_at FROM users WHERE id=?").get(u.id).enabled,0);
 assert.ok(sqlite.prepare("SELECT deleted_at FROM users WHERE id=?").get(u.id).deleted_at);
