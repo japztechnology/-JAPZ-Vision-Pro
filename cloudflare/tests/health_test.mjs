@@ -47,7 +47,7 @@ const positiveEnv={MASTER_EMAIL:"owner@example.invalid",MASTER_PASSWORD:"test-on
 }};
 const valid=await worker.fetch(new Request("https://test.invalid/index.php?page=master",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Origin:"https://test.invalid",Cookie:cookie},body:new URLSearchParams({action:"login",email:"owner@example.invalid",password:positiveEnv.MASTER_PASSWORD,login_csrf:challenge})}),positiveEnv);
 assert.equal(valid.status,303);
-assert.match(valid.headers.get("Set-Cookie"),/__Host-japz_master=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict/);
+assert.match(valid.headers.get("Set-Cookie"),/__Host-japz_master=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Lax/);
 assert.ok(writes.length>=5);
 assert.ok(!JSON.stringify(writes).includes(positiveEnv.MASTER_PASSWORD));
 assert.equal((await worker.fetch(req("/index.php?page=master"),{...ownerEnv,MASTER_PASSWORD:"short"})).status,503);
