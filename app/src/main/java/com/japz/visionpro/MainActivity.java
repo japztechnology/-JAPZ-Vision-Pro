@@ -42,7 +42,7 @@ public class MainActivity extends Activity {
     private Vault vault;
     private CentralSession central;
     private boolean onlineMode;
-    String storageScope(){return onlineMode?(central==null?null:central.scope):"";}
+    String storageScope(){return central==null?null:central.scope;}
     private boolean foreground, checking;
     private AlertDialog centralCheckDialog;
     private final Runnable centralPoll=()->verifyCentral(false);
@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
 
     private Accounts accounts;
     private boolean master(){return accounts!=null&&accounts.master();}
-    private boolean signedIn(){return accounts!=null&&accounts.current!=null;}
+    private boolean signedIn(){return central!=null&&CentralSession.current==central&&accounts!=null&&accounts.current!=null;}
     private boolean masterOnly(){if(master())return true;toast("Camera owner permission required.");return false;}
     private boolean allowed(String permission){return accounts!=null&&accounts.allowed(permission);}
     private boolean canView(Device d){return signedIn()&&accounts.canView(d.id);}
@@ -101,7 +101,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
-        onlineMode=getIntent().getBooleanExtra("online",false);central=onlineMode?CentralSession.current:null;if(onlineMode&&central==null){centralExit("Sign in first.");return;}
+        onlineMode=true;central=CentralSession.current;if(central==null){centralExit("Sign in first.");return;}
         if(localProfile().getBoolean("awake",true))getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         vault=new Vault(this);
         try { JSONArray a=new JSONArray(vault.load()); for(int i=0;i<a.length();i++){JSONObject o=a.getJSONObject(i); Device d=new Device(o.getString("name"),o.getString("url"));d.sub=o.optString("sub");d.onvif=o.optString("onvif");d.profile=o.optString("profile");d.group=o.optString("group");d.favorite=o.optBoolean("favorite");d.id=o.optString("id",java.util.UUID.nameUUIDFromBytes(d.url.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());devices.add(d);} }
@@ -133,31 +133,21 @@ public class MainActivity extends Activity {
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(frame,(v,insets)->{androidx.core.graphics.Insets bars=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()|androidx.core.view.WindowInsetsCompat.Type.displayCutout());androidx.core.graphics.Insets ime=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime());int p=immersive?0:dp(16),top=immersive?0:dp(12),bottom=immersive?0:dp(12);v.setPadding(p+bars.left,top+bars.top,p+bars.right,bottom+Math.max(bars.bottom,ime.bottom));return insets;});androidx.core.view.ViewCompat.requestApplyInsets(frame);}
     void heading(String title,String sub){LinearLayout r=horizontal();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.japz_brand);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);r.addView(logo,lp(dp(50),dp(50)));LinearLayout words=vertical();words.setPadding(dp(10),0,0,0);words.addView(bold(title,22,GOLD));words.addView(txt(sub,12,MUTED));r.addView(words,new LinearLayout.LayoutParams(0,-2,1));root.addView(r);gap(root,14);}
 
-    void openCustomerPortal(){if(!onlineMode||central==null)return;try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(central.base+"/index.php?page=login")));}catch(Exception e){toast("No browser available.");}}
+    void showOnlineMembership(){
+        if(!signedIn())return;
+        final CentralSession active=central;
+        work("Loading online account…",()->CentralSession.call(active.base,"me",new JSONObject(),active.token),data->{
+            if(!signedIn())return;
+            JSONObject u=data.optJSONObject("user");if(u==null){toast("Account details unavailable.");return;}
+            long expiry=u.optLong("expires_at",0);
+            String end=expiry>0?new java.text.SimpleDateFormat("dd MMM yyyy",Locale.getDefault()).format(new java.util.Date(expiry*1000L)):"No paid membership assigned";
+            info("Online account",u.optString("name",active.name)+"\n"+active.email+"\nCustomer ID: "+active.id+"\nAccount: Enabled and verified\nMembership: "+(data.optBoolean("membership_active")?"Active":"Not active")+"\nExpiry: "+end+"\nPayment checkout: "+(data.optBoolean("payments_enabled")?"Available":"Not connected"));
+        });
+    }
+    void openCustomerPortal(){if(signedIn())showOnlineMembership();}
     void openOnlineLogin(){if(onlineMode||!CentralActivity.serviceAvailable())return;startActivity(new Intent(this,CentralActivity.class).putExtra("connect",true));finish();}
     void openPreviewRelease(){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/japztechnology/-JAPZ-Vision-Pro/actions")));}catch(Exception e){toast("Open the GitHub project in your browser.");}}
-    void showLogin(){
-        if(onlineMode){if(central==null||!accounts.ready){centralExit("Unable to open your camera workspace.");return;}try{JSONObject identity=new JSONObject();identity.put("email",central.email);identity.put("name",central.email);identity.put("master",true);identity.put("enabled",true);accounts.current=identity;showHome();return;}catch(Exception e){centralExit("Unable to open customer account.");return;}}
-        page="Login";live=false;full=false;replayUrl=null;reset();dashboardBackground();
-        ScrollView scroll=new ScrollView(this);LinearLayout panel=vertical();panel.setPadding(dp(16),dp(18),dp(16),dp(18));ImageView signLogo=brandIcon(112);LinearLayout.LayoutParams signLogoSize=lp(dp(112),dp(112));signLogoSize.gravity=Gravity.CENTER_HORIZONTAL;panel.addView(signLogo,signLogoSize);TextView signBrand=bold("J A P Z",24,GOLD);signBrand.setGravity(Gravity.CENTER);panel.addView(signBrand);TextView signSub=txt("VISION PRO  •  LOCAL WORKSPACE",12,MUTED);signSub.setGravity(Gravity.CENTER);panel.addView(signSub);gap(panel,20);scroll.addView(panel);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        if(accounts==null||!accounts.ready){panel.addView(bold("Account storage unavailable",20,WHITE));panel.addView(txt("Your account data cannot be opened. Nothing was reset. Contact the device owner.",14,MUTED));return;}
-        boolean first=accounts.users.length()==0;
-        panel.addView(bold(first?"Create account":"Welcome back",26,WHITE));gap(panel,8);panel.addView(txt(first?"Set up your local camera workspace. This owner is not the global JAPZ administrator.":onlineMode?"Unlock your local camera workspace. This password is separate from your central customer login.":"Sign in with your existing local JAPZ account and password. No internet connection required.",14,MUTED));gap(panel,18);
-        EditText name=first?field(panel,"Full name","Your name","",InputType.TYPE_CLASS_TEXT):null;
-        EditText email=field(panel,"Email address","name@gmail.com","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);gap(panel,8);
-        EditText password=field(panel,"JAPZ password","At least 8 characters","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText confirm=first?field(panel,"Confirm password","Repeat your JAPZ password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD):null;EditText otp=first?null:field(panel,"Authenticator code (if enabled)","6-digit code","",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);gap(panel,16);
-        Button go=button(first?"Create account":"Sign in",()->{String p=password.getText().toString();try{
-            if(first){if(!p.equals(confirm.getText().toString()))throw new IllegalArgumentException("Passwords do not match.");accounts.bootstrap(email.getText().toString(),name.getText().toString(),p);}
-            else if(!accounts.login(email.getText().toString(),p,otp.getText().toString().trim())){toast("Sign-in failed. Check email, password, authenticator code or account status; after five failures wait 30 seconds.");return;}
-            password.setText("");event("Signed in • "+(master()?"Customer":"Guest"));audit("Signed in");count=preferredGrid();showHome();
-        }catch(Exception e){toast(e instanceof IllegalArgumentException?e.getMessage():"Unable to open or save account securely.");}});
-        go.setBackground(premium(true));go.setTextColor(BG);panel.addView(go,lp(-1,dp(52)));gap(panel,12);
-        panel.addView(txt(first?"Keep your JAPZ password safely. No email verification, cloud recovery or password-reset email is available.":"Accounts and camera credentials remain on this device. Ask your camera owner to reset a secondary user's password.",12,MUTED));gap(panel,8);
-        if(!first){panel.addView(button("Forgot local password?",()->new AlertDialog.Builder(this).setTitle("Local password recovery").setMessage("Local camera accounts cannot be reset by email. Secondary users can request a reset from their local camera owner. The owner password has no cloud recovery; do not clear app data unless you accept losing local camera settings.").setPositiveButton("Close",null).show()));}
-        if(!onlineMode&&CentralActivity.serviceAvailable()){gap(panel,12);panel.addView(bold("JAPZ online account",17,GOLD));panel.addView(button("Online sign in",()->openOnlineLogin()));panel.addView(button("Create online account",()->{startActivity(new Intent(this,CentralActivity.class).putExtra("connect",true).putExtra("auth_mode","register"));}));panel.addView(button("Forgot online password",()->{startActivity(new Intent(this,CentralActivity.class).putExtra("connect",true).putExtra("auth_mode","forgot"));}));}
-        root.setFocusableInTouchMode(true);root.requestFocus();
-    }
+    void showLogin(){if(central==null||CentralSession.current!=central||accounts==null||!accounts.ready){centralExit("Sign in to your JAPZ account.");return;}try{JSONObject identity=new JSONObject();identity.put("email",central.email);identity.put("name",central.name);identity.put("master",true);identity.put("enabled",true);accounts.current=identity;showHome();}catch(Exception e){centralExit("Unable to open camera workspace.");}}
     void signOut(){if(onlineMode){centralExit("");return;}if(signedIn())audit("Signed out");releasePlayers();accounts.current=null;sharingAccepted=false;events.clear();search="";groupFilter="";recorderFilter="";homeTab="All";favoritesOnly=false;selected=0;count=1;mute=true;if(pendingSnapshot!=null){pendingSnapshot.recycle();pendingSnapshot=null;}showLogin();}
     void showUsers(){if(onlineMode)return;
         if(!masterOnly())return;page="Users";live=false;full=false;replayUrl=null;reset();dashboardBackground();heading("Family access","USER MANAGEMENT  /  LOCAL DEVICE");
@@ -189,7 +179,7 @@ public class MainActivity extends Activity {
             pass.setText("");audit(create?"Secondary account created":"Secondary account updated");event(create?"Secondary account created":"Secondary account updated");dialog.dismiss();showUsers();
         }catch(Exception e){toast(e instanceof IllegalArgumentException?e.getMessage():"Could not save user securely.");}});
     }
-    void changePassword(){if(onlineMode){openCustomerPortal();return;}
+    void changePassword(){if(onlineMode){if(!signedIn())return;new AlertDialog.Builder(this).setTitle("Reset online password").setMessage("Send a secure password reset email? You will sign out of this workspace first.").setNegativeButton("Cancel",null).setPositiveButton("Continue",(a,b)->{String address=central.email;CentralSession old=central;foreground=false;handler.removeCallbacks(centralPoll);releasePlayers();CentralSession.current=null;new Thread(old::logout).start();startActivity(new Intent(this,CentralActivity.class).putExtra("auth_mode","forgot").putExtra("email",address).putExtra("reset_notice",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK|Intent.FLAG_ACTIVITY_NEW_TASK));finish();}).show();return;}
         if(!signedIn())return;LinearLayout f=vertical();f.setPadding(dp(18),dp(12),dp(18),dp(12));int type=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD;
         EditText old=field(f,"Current password","","",type),next=field(f,"New password","At least 8 characters","",type),confirm=field(f,"Repeat new password","","",type);
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Change JAPZ password").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();d.show();d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{if(!next.getText().toString().equals(confirm.getText().toString()))throw new IllegalArgumentException("Passwords do not match.");accounts.changePassword(old.getText().toString(),next.getText().toString());audit("Password changed");d.dismiss();toast("Password changed.");}catch(Exception e){toast(e instanceof IllegalArgumentException?e.getMessage():"Could not save password.");}});
@@ -257,7 +247,7 @@ public class MainActivity extends Activity {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{ArrayList<String> groups=spaces();groups.add(0,"All cameras");new AlertDialog.Builder(this).setTitle("Select all cameras in a space").setItems(groups.toArray(new String[0]),(a,b)->{for(int k=0;k<available.size();k++)if(b==0||groups.get(b).equalsIgnoreCase(available.get(k).group)){chosen[k]=true;dialog.getListView().setItemChecked(k,true);}}).setNegativeButton("Cancel",null).show();});
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{JSONArray ids=new JSONArray();for(int k=0;k<chosen.length;k++)if(chosen[k])ids.put(available.get(k).id);accounts.assign(email,ids);audit("Camera access updated");dialog.dismiss();toast("Sharing saved. New shares require acceptance.");showSharing();}catch(Exception e){toast("Could not save camera sharing.");}});
     }
-    void showProfile(){if(onlineMode){LinearLayout list=subPage("Profile","My Profile","JAPZ CUSTOMER");if(list!=null){menuLine(list,"Email",central.email,this::openCustomerPortal);menuLine(list,"Account & membership","Open your customer portal",this::openCustomerPortal);menuLine(list,"Change password","Manage central password",this::openCustomerPortal);}return;}
+    void showProfile(){if(onlineMode){LinearLayout list=subPage("Profile","My Profile","JAPZ CUSTOMER");if(list!=null){menuLine(list,"Name",central.name,()->info("Account name","Managed by your JAPZ account administrator."));menuLine(list,"Email",central.email,()->info("Verified email",central.email));menuLine(list,"Account & membership","View your online account status",this::showOnlineMembership);menuLine(list,"Change password","Send a secure reset email",this::changePassword);}return;}
         LinearLayout list=subPage("Profile","My Profile","JAPZ  /  ACCOUNT IDENTITY");if(list==null)return;
         TextView avatar=bold(profileName().substring(0,1).toUpperCase(Locale.ROOT),32,BG);avatar.setGravity(Gravity.CENTER);avatar.setBackground(bg(GOLD,0));LinearLayout.LayoutParams p=lp(dp(78),dp(78));p.gravity=Gravity.CENTER;list.addView(avatar,p);gap(list,12);
         menuLine(list,"Display name",profileName(),this::editProfile);
@@ -274,10 +264,10 @@ public class MainActivity extends Activity {
     void showSettings(){
         LinearLayout list=subPage("Settings","Settings","JAPZ  /  PERSONALIZE & CONTROL");if(list==null)return;
         menuLine(list,"My Profile","Email, name, password",this::showProfile);
-        section(list,"PREFERENCES");menuLine(list,"General Settings","Stream quality and screen behavior",this::generalSettings);menuLine(list,"Layout Settings","Default live-view grid",this::layoutSettings);menuLine(list,"Service preferences","No ads • no subscription",()->info("JAPZ free edition","No advertisement SDK or paid service is included. Camera hardware and network charges are separate."));
+        section(list,"PREFERENCES");menuLine(list,"General Settings","Stream quality and screen behavior",this::generalSettings);menuLine(list,"Layout Settings","Default live-view grid",this::layoutSettings);menuLine(list,"Membership","Online account status",this::showOnlineMembership);
         if(master()){section(list,"DEVICE NETWORK");menuLine(list,"Device Network Tools","Check saved RTSP connections",this::networkTools);menuLine(list,"LAN Live View","Discover ONVIF cameras on your network",this::discoverOnvif);}
         section(list,"SYSTEM");menuLine(list,"System Permission Settings","Android application permissions",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}catch(Exception e){toast("Open Android Settings > Apps.");}});
-        menuLine(list,"Application updates","Automatic updates and manual check",()->UpdateChecker.settings(this));menuLine(list,"About JAPZ Vision Pro","V11.6 • local premium edition",()->info("JAPZ Vision Pro V10","Free local RTSP / ONVIF monitoring. Cloud pairing and remote accounts are not included. Use authorized cameras only."));
+        menuLine(list,"Application updates","Automatic updates and manual check",()->UpdateChecker.settings(this));menuLine(list,"About JAPZ Vision Pro","V11.7 • online premium edition",()->info("JAPZ Vision Pro V10","Online customer authentication with private RTSP / ONVIF camera connections. Manufacturer cloud pairing is not included. Use authorized cameras only."));
     }
     void generalSettings(){
         if(!signedIn())return;LinearLayout f=vertical();f.setPadding(dp(18),dp(10),dp(18),dp(10));CheckBox low=toggle(f,"Prefer low bandwidth / substream",lowBandwidth),awake=toggle(f,"Keep screen awake",localProfile().getBoolean("awake",true));
@@ -294,7 +284,7 @@ public class MainActivity extends Activity {
         section(list,"DEVICE SECURITY");menuLine(list,"Screenshot protection",localProfile().getBoolean("secure_screen",false)?"Enabled":"Disabled",()->{if(!masterOnly())return;boolean next=!localProfile().getBoolean("secure_screen",false);localProfile().edit().putBoolean("secure_screen",next).apply();applyPrivacy();audit("Screen protection changed");showSecurity();});
         menuLine(list,"Privacy mode","Stop this app's streams and lock the account",this::signOut);
         menuLine(list,"Video encryption","Local credentials encrypted • RTSP may be unencrypted",()->info("Video security","Android Keystore protects saved credentials. JAPZ does not encrypt video sent by a camera using plain RTSP; use a trusted network or VPN. Privacy mode stops viewing on this device only."));
-        menuLine(list,"Two-step verification",accounts.current.optString("totp","").isEmpty()?"Off • optional authenticator app":"On • authenticator required",this::totpSettings);
+        menuLine(list,"Email verification","Verified online account",()->info("Account verification","Email verification is required for online sign-in. Online authenticator-based two-factor verification is not implemented."));
         section(list,"SUPPORT");menuLine(list,"Security FAQ","Accounts, devices and sharing",this::showHelp);
     }
     void totpSettings(){if(onlineMode){info("Two-step verification","Online account verification is managed by the server. Local authenticator settings are only for offline accounts.");return;}
@@ -356,15 +346,15 @@ public class MainActivity extends Activity {
     void showEvents(){if(!signedIn()){showLogin();return;}page="Events";replayUrl=null;live=false;full=false;reset();dashboardBackground();heading("Events","LOCAL ACTIVITY  /  THIS SESSION");LinearLayout bar=horizontal();rowButton(bar,"Refresh",this::showEvents);if(master())rowButton(bar,"Clear log",()->new AlertDialog.Builder(this).setTitle("Clear local activity?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->{events.clear();showEvents();}).show());root.addView(bar);gap(root,8);ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));list.addView(txt("Stream and connection activity • not motion detection alerts",12,MUTED));gap(list,8);if(events.isEmpty())menuLine(list,"No activity yet","Watch a camera or run a connection test",()->{});else for(String e:events){TextView t=txt(e,14,WHITE);t.setPadding(dp(12),dp(14),dp(12),dp(14));t.setBackground(bg(PANEL,0));list.addView(t);gap(list,7);}navigation("Events");}
     void menuLine(LinearLayout list,String name,String detail,Runnable action){LinearLayout row=horizontal();row.setPadding(dp(14),dp(13),dp(14),dp(13));row.setBackground(bg(PANEL,0xff38383c));LinearLayout words=vertical();words.addView(bold(name,16,WHITE));if(!detail.isEmpty())words.addView(txt(detail,12,MUTED));row.addView(words,new LinearLayout.LayoutParams(0,-2,1));row.addView(txt("›",25,GOLD));list.addView(row);gap(list,8);row.setOnClickListener(v->action.run());}
     void showAccount(){if(!signedIn()){showLogin();return;}page="Account";replayUrl=null;live=false;full=false;reset();dashboardBackground();heading(profileName(),(master()?"CUSTOMER ACCOUNT":"GUEST ACCOUNT")+"  •  JAPZ VISION PRO");ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout plan=vertical();plan.setPadding(dp(16),dp(16),dp(16),dp(16));plan.setBackground(bg(0xff373022,GOLD));plan.addView(bold("JAPZ FREE  /  LOCAL EDITION",18,GOLD));gap(plan,5);plan.addView(txt(accounts.current.optString("email"),14,WHITE));gap(plan,4);plan.addView(txt((master()?"Manage your own cameras":"Live-view access • restricted settings")+"  •  Local account",13,WHITE));list.addView(plan);gap(list,12);
+        LinearLayout plan=vertical();plan.setPadding(dp(16),dp(16),dp(16),dp(16));plan.setBackground(bg(0xff373022,GOLD));plan.addView(bold("JAPZ ONLINE ACCOUNT",18,GOLD));gap(plan,5);plan.addView(txt(accounts.current.optString("email"),14,WHITE));gap(plan,4);plan.addView(txt("Verified customer • Private camera workspace",13,WHITE));list.addView(plan);gap(list,12);
 
         if(!onlineMode)menuLine(list,"Family & Guests","Shared cameras • invitations • accepted access",this::showSharing);
         menuLine(list,"My profile","Email • name • password • account switching",this::showProfile);
-        menuLine(list,"Change password","Protect your local account",this::changePassword);
-        menuLine(list,"Sign out","Return to account login",this::signOut);if(onlineMode)menuLine(list,"My online account",central.email,()->{new AlertDialog.Builder(this).setTitle("Central account").setMessage("Signed in as "+central.email+". Membership and payments are managed in the web customer portal.").setNegativeButton("Close",null).setNeutralButton("Sign out",(a,b)->centralExit("")).setPositiveButton("Open portal",(a,b)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(central.base+"/index.php?page=login")));}catch(Exception e){toast("No browser available.");}}).show();});
+        menuLine(list,"Change password","Reset your online password by email",this::changePassword);
+        menuLine(list,"Sign out","Return to account login",this::signOut);menuLine(list,"Membership & account status","View your online subscription and account details",this::showOnlineMembership);
         if(!onlineMode&&master()&&CentralActivity.serviceAvailable())menuLine(list,"Online account","Connect your JAPZ account when service is available",this::openOnlineLogin);menuLine(list,"Settings","Connection and update preferences",this::settingsMenu);if(allowed("snapshot"))menuLine(list,"My album","Open a saved snapshot",this::openAlbum);menuLine(list,"Security center","Account protection • device privacy",this::showSecurity);
         menuLine(list,"Check for updates","Official JAPZ releases",()->UpdateChecker.check(this,true));menuLine(list,"Help center","Searchable support topics",this::showHelp);
-        menuLine(list,"About JAPZ Vision Pro","V11.6 • Android local edition",()->new AlertDialog.Builder(this).setTitle("JAPZ Vision Pro").setMessage("Version 11.6 — free local CCTV client. Camera compatibility depends on the recorder, firmware and codec.").setPositiveButton("OK",null).show());navigation("Account");}
+        menuLine(list,"About JAPZ Vision Pro","V11.7 • Android online edition",()->new AlertDialog.Builder(this).setTitle("JAPZ Vision Pro").setMessage("Version 11.7 — online account CCTV client. Camera compatibility depends on the recorder, firmware and codec.").setPositiveButton("OK",null).show());navigation("Account");}
     void openAlbum(){if(!allowed("snapshot"))return;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");try{startActivityForResult(intent,72);}catch(Exception e){toast("No image picker available.");}}
     String recorderKey(Device d){return d.onvif.isEmpty()?"":d.onvif;}
     void renderRecorders(){java.util.LinkedHashMap<String,ArrayList<Device>> groups=new java.util.LinkedHashMap<>();for(Device d:devices)if(canView(d)&&!recorderKey(d).isEmpty())groups.computeIfAbsent(recorderKey(d),k->new ArrayList<>()).add(d);int shown=0;for(java.util.Map.Entry<String,ArrayList<Device>> entry:groups.entrySet()){String key=entry.getKey();ArrayList<Device> channels=entry.getValue();Device first=channels.get(0);String label=first.group.isEmpty()?(master()?"ONVIF device • "+Uri.parse(key).getHost():"ONVIF device"):first.group;if(!search.isEmpty()&&!(label+" "+first.name).toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;shown++;menuLine(deviceList,"▤  "+label,channels.size()+" imported stream profiles",()->{recorderFilter=key;homeTab="Cameras";groupFilter="";favoritesOnly=false;search="";showHome();});}deviceCount.setText("STORAGE / ONVIF DEVICES  •  "+shown);if(shown==0){if(master())menuLine(deviceList,"No imported recorders","Add DVR / NVR using ONVIF",this::addMenu);else deviceList.addView(txt("No shared recorder channels.",14,MUTED));}}

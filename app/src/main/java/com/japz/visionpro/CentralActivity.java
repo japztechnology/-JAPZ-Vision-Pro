@@ -2,7 +2,7 @@ package com.japz.visionpro;
 import android.app.*;import android.os.*;import android.content.*;import android.graphics.Typeface;import android.graphics.drawable.GradientDrawable;import android.text.InputType;import android.view.*;import android.widget.*;import org.json.JSONObject;
 public final class CentralActivity extends Activity {
  final int GOLD=0xffefc86c,BG=0xff101114,WHITE=0xfff7f4ed,MUTED=0xffb6b4b0;
- EditText email,password,name,confirm; Button submit; TextView status; boolean busy=false,configured; String mode="login";
+ EditText email,password,name,confirm; Button submit; TextView status; boolean busy=false; String mode="login";
  int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
  GradientDrawable surface(boolean gold){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,gold?new int[]{0xffffe69e,0xffd6a13d}:new int[]{0xff302617,0xff16171b});d.setCornerRadius(dp(16));d.setStroke(dp(1),0xff99743e);return d;}
@@ -10,8 +10,7 @@ public final class CentralActivity extends Activity {
  void heading(LinearLayout l,String s,int size,int color){TextView t=text(s,size,color);t.setTypeface(null,Typeface.BOLD);t.setGravity(Gravity.CENTER);l.addView(t);}
  EditText field(LinearLayout l,String label,String hint,int type){TextView title=text(label,13,GOLD);l.addView(title);gap(l,5);EditText e=new EditText(this);e.setHint(hint);e.setInputType(type);e.setSingleLine(true);e.setTextColor(WHITE);e.setHintTextColor(MUTED);e.setTextSize(15);e.setPadding(dp(14),0,dp(14),0);e.setBackground(surface(false));l.addView(e,new LinearLayout.LayoutParams(-1,dp(51)));gap(l,12);return e;}
  Button button(LinearLayout l,String label,Runnable action,boolean primary){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setTextColor(primary?BG:GOLD);b.setBackground(surface(primary));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.topMargin=dp(8);l.addView(b,p);b.setOnClickListener(v->{if(!busy)action.run();});return b;}
- @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);CentralSession.current=null;configured=getSharedPreferences("japz_service",0).getBoolean("enabled",false);if(!serviceAvailable()||(!configured&&!getIntent().getBooleanExtra("connect",false))){local();return;}String requested=getIntent().getStringExtra("auth_mode");render("register".equals(requested)||"forgot".equals(requested)?requested:"login","");}
- void local(){if(busy)return;startActivity(new Intent(this,MainActivity.class).putExtra("online",false));finish();}
+ @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);CentralSession.current=null;String requested=getIntent().getStringExtra("auth_mode");render("register".equals(requested)||"forgot".equals(requested)?requested:"login",getIntent().getStringExtra("email")==null?"":getIntent().getStringExtra("email"));if(getIntent().getBooleanExtra("reset_notice",false))status.setText("Request a password reset email, then sign in using your new password.");UpdateChecker.check(this,false);}
  void switchMode(String next){String address=email==null?"":email.getText().toString();render(next,address);}
  void render(String next,String address){
   mode=next;name=null;password=null;confirm=null;
@@ -32,8 +31,7 @@ public final class CentralActivity extends Activity {
   status=text("",13,GOLD);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);card.addView(status);
   submit=button(card,sign?"Sign in":registration?"Create my account":"Send email",this::perform,true);
   if(sign){button(card,"Forgot password?",()->switchMode("forgot"),false);button(l,"Create a new account",()->switchMode("register"),false);button(l,"Resend verification email",()->switchMode("resend"),false);}else button(l,"Back to sign in",()->switchMode("login"),false);
-  if(!configured)button(l,"Use local camera account",this::local,false);
-  gap(l,12);TextView foot=text("Online and local camera accounts are separate. Email recovery is available only for online accounts when configured.",12,MUTED);foot.setGravity(Gravity.CENTER);l.addView(foot);
+  gap(l,12);TextView foot=text("Internet connection is required to sign in. Your camera connections and credentials stay securely on this device.",12,MUTED);foot.setGravity(Gravity.CENTER);l.addView(foot);
   l.setFocusableInTouchMode(true);l.requestFocus();
  }
  static boolean serviceAvailable(){return !BuildConfig.JAPZ_SERVER_URL.isEmpty();}
