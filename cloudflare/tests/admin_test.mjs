@@ -102,7 +102,7 @@ const customerEnv={...env,CUSTOMER_AUTH_ENABLED:"1",CUSTOMER_PEPPER:"b".repeat(6
 const api=(action,data,token)=>worker.fetch(new Request(origin+"/api.php?action="+action,{method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify(data)}),customerEnv);
 assert.equal((await api("register",{email:"test@example.invalid",name:"Test",password:"password-test-123"})).status,503);
 assert.equal((await api("login",{email:env.MASTER_EMAIL,password:env.MASTER_PASSWORD})).status,403);
-assert.equal((await worker.fetch(req({action:"customer_provision",id:u.id,confirm:"VERIFIED",csrf},cookie),env)).status,503);
+// Existing peppered-account compatibility tested below.
 const provision=await worker.fetch(req({action:"customer_provision",id:u.id,confirm:"VERIFIED",csrf},cookie),customerEnv);
 assert.equal(provision.status,200);
 const generated=(await provision.text()).match(/readonly value='([a-f0-9]{40})'/)[1];
@@ -156,8 +156,23 @@ const finished=sqlite.prepare("SELECT * FROM users WHERE id=?").get(pending.id);
 assert.equal(finished.enabled,1);assert.equal(finished.verified,1);
 assert.equal((await directReq({...complete,password:"another-test-pass-456",password_confirm:"another-test-pass-456"})).status,303);
 assert.equal(sqlite.prepare("SELECT password_hash FROM users WHERE id=?").get(pending.id).password_hash,finished.password_hash);
-const disabled=await worker.fetch(req(direct,cookie),env);
-assert.equal(disabled.status,503);assert.match(await disabled.text(),/CUSTOMER_AUTH_ENABLED/);
+const automatic={...direct,email:"automatic@example.invalid",name:"Automatic Customer"};
+const automaticCreate=await worker.fetch(req(automatic,cookie),env);
+assert.equal(automaticCreate.status,303);
+const autoRow=sqlite.prepare("SELECT * FROM users WHERE email=?").get(automatic.email);
+assert.match(autoRow.password_hash,/^p2:[a-f0-9]{64}:[a-f0-9]{64}$/);
+assert.equal(autoRow.verified,1);assert.equal(autoRow.enabled,1);
+const automaticLogin=(e,password,configuration=env)=>worker.fetch(new Request(origin+"/api.php?action=login",{method:"POST",headers:{"Content-Type":"application/json","CF-Connecting-IP":"192.0.2.88"},body:JSON.stringify({email:e,password,platform:"android",version:"11.9"})}),configuration);
+assert.equal((await automaticLogin(automatic.email,automatic.password)).status,200);
+assert.equal((await automaticLogin(automatic.email,"wrong-password-123")).status,403);
+assert.equal((await automaticLogin(automatic.email,automatic.password,customerEnv)).status,200);
+assert.equal((await automaticLogin(automatic.email,automatic.password,{...env,MASTER_PASSWORD:"replacement-master-password-123"})).status,200);
+assert.equal((await automaticLogin(u.email,generated,env)).status,403);
+assert.equal((await automaticLogin(u.email,generated,customerEnv)).status,200);
+assert.equal((await automaticLogin(automatic.email,automatic.password,{...env,CUSTOMER_AUTH_ENABLED:"0"})).status,200);
+assert.equal((await automaticLogin(automatic.email,automatic.password,{...env,MASTER_PASSWORD:undefined})).status,503);
+assert.doesNotMatch(await view("customers"),/Configure CUSTOMER_AUTH_ENABLED/);
+console.log("Automatic customer creation and login without additional Cloudflare variables passed");
 console.log("Master-created customer immediate login, confirmation, duplicate protection and password confidentiality passed");
 
 
@@ -254,5 +269,5 @@ assert.ok(sqlite.prepare("SELECT deleted_at FROM users WHERE id=?").get(u.id).de
 await action({action:"sessions_revoke"});
 const after=await worker.fetch(new Request(base,{headers:{Cookie:cookie}}),env);
 assert.match(await after.text(),/Secure owner sign in/);
-assert.equal((await worker.fetch(new Request(origin+"/api.php?action=login",{method:"POST"}),env)).status,503);
+assert.equal((await worker.fetch(new Request(origin+"/api.php?action=login",{method:"POST"}),env)).status,415);
 console.log("Master console end-to-end SQLite checks passed (D1 compatibility mock)");

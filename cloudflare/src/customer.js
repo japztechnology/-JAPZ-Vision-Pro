@@ -1,25 +1,33 @@
 import {BRAND_IMAGE} from "./brand.js";
 // Cloud customer service. Deliberately separate from owner/admin sessions.
-export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email}){
+export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email,configured}){
  const origin="https://japz-vision-pro.japztechnology.workers.dev",enc=new TextEncoder();
  const emailOf=x=>String(x??"").trim().toLowerCase();
  const validEmail=e=>e.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
  const validPassword=p=>typeof p==="string"&&p.length>=12&&p.length<=128&&!p.includes("\u0000");
  const compatiblePassword=p=>typeof p==="string"&&p.length>=8&&p.length<=128&&!p.includes("\u0000");
  const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
- const enabled=env=>env.CUSTOMER_AUTH_ENABLED==="1"&&typeof env.CUSTOMER_PEPPER==="string"&&/^[a-f0-9]{64}$/.test(env.CUSTOMER_PEPPER);
+ // No additional runtime variables are required once the owner is configured.
+ // Preserve legacy peppered hashes. New accounts use a unique salt and PBKDF2
+ // when the optional original pepper is absent. Never substitute a wrong key.
+ const pepperReady=env=>typeof env.CUSTOMER_PEPPER==="string"&&/^[a-f0-9]{64}$/.test(env.CUSTOMER_PEPPER);
+ const enabled=env=>configured(env)&&!!env.DB;
  const mailReady=async env=>enabled(env)&&await email.ready(env);
- const keyOf=async(env,p,salt)=>{
-  const pepper=await crypto.subtle.importKey("raw",enc.encode(env.CUSTOMER_PEPPER),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-  const pre=await crypto.subtle.sign("HMAC",pepper,enc.encode(p));
+ const keyOf=async(env,p,salt,version)=>{
+  let pre=enc.encode(p);
+  if(version==="p1"){
+   if(!pepperReady(env))throw new Error("Legacy customer key unavailable");
+   const pepper=await crypto.subtle.importKey("raw",enc.encode(env.CUSTOMER_PEPPER),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+   pre=await crypto.subtle.sign("HMAC",pepper,pre);
+  }
   const key=await crypto.subtle.importKey("raw",pre,"PBKDF2",false,["deriveBits"]);
   return hex(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:enc.encode(salt),iterations:100000},key,256));
  };
- const passwordHash=async(env,p)=>{const salt=random();return "p1:"+salt+":"+await keyOf(env,p,salt)};
+ const passwordHash=async(env,p)=>{const salt=random(),version=pepperReady(env)?"p1":"p2";return version+":"+salt+":"+await keyOf(env,p,salt,version)};
  async function passwordOK(env,p,stored){
   const parts=String(stored||"").split(":");
-  if(parts[0]!=="p1"||!/^[a-f0-9]{64}$/.test(parts[1]||"")||!/^[a-f0-9]{64}$/.test(parts[2]||""))return false;
-  const actual=await keyOf(env,p,parts[1]);let diff=0;
+  if(parts.length!==3||!["p1","p2"].includes(parts[0])||!/^[a-f0-9]{64}$/.test(parts[1]||"")||!/^[a-f0-9]{64}$/.test(parts[2]||"")||(parts[0]==="p1"&&!pepperReady(env)))return false;
+  const actual=await keyOf(env,p,parts[1],parts[0]);let diff=0;
   for(let i=0;i<64;i++)diff|=actual.charCodeAt(i)^parts[2].charCodeAt(i);
   return diff===0;
  }
@@ -67,7 +75,7 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   if(!await mailReady(env))return json({error:"Email service unavailable"},503);
   if(!await rate(env,req,"customer-"+purpose,4))return json({error:"Too many attempts"},429);
   const email=emailOf(d.email);
-  if(validEmail(email)){const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND verified=?",email,purpose==="verify"?0:1).first();if(u&&String(u.password_hash).startsWith("p1:"))await mail(env,u,purpose);}
+  if(validEmail(email)){const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND verified=?",email,purpose==="verify"?0:1).first();if(u&&/^p[12]:/.test(String(u.password_hash)))await mail(env,u,purpose);}
   return json({message:"If eligible, an email will be sent."});
  }
  async function api(env,req,url){

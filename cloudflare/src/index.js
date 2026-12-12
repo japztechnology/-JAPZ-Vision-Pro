@@ -65,7 +65,7 @@ async function signIn(env,req,f){
  return redirect(token);
 }
 const email=emailModule({db,esc,now,page,csrf,rate});
-const customer=customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email});
+const customer=customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email,configured});
 const staff=staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rate,ownerEmail});
 const dashboard=adminPages({db,esc,now,page,csrf,configured,emailReady:email.ready,customerReady:customer.enabled});
 const mutate=adminActions({db,now,random});
@@ -98,7 +98,7 @@ async function master(env,req,url){
  if(action==="customer_create_direct"){
   const back=msg=>new Response(null,{status:303,headers:{...headers,Location:"/index.php?page=master&tab=customers&notice="+encodeURIComponent(msg)}});
   const bad=(msg,status=400)=>page("Customer account not saved","<section><h2>Customer account not saved</h2><p>"+esc(msg)+"</p><p><a href='/index.php?page=master&tab=customers'>Return to customer accounts</a></p></section>",status);
-  if(env.LOCAL_WORKSPACE==="1"||!customer.enabled(env))return bad("Online customer authentication is not configured. Enable CUSTOMER_AUTH_ENABLED=1 and configure the existing CUSTOMER_PEPPER secret (64 lowercase hexadecimal characters) in Cloudflare. Do not replace an existing valid pepper.",503);
+  if(env.LOCAL_WORKSPACE==="1"||!customer.enabled(env))return bad("Online customer service is unavailable. Check Master configuration and the database connection.",503);
   const address=String(f.get("email")||"").trim().toLowerCase(),name=String(f.get("name")||"").trim(),password=String(f.get("password")||"");
   if(!name||name.length>100)return bad("Enter a customer name of 1–100 characters.");
   if(address.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))return bad("Enter a valid Gmail or other email address.");
@@ -126,7 +126,7 @@ async function master(env,req,url){
  const staffHandled=await staff.ownerAction(env,s,f);if(staffHandled)return staffHandled;
  if(action==="logout"){await db(env,"DELETE FROM tokens WHERE hash=?",s.digest).run();return redirect("",0);}
  if(action==="customer_provision"){
- if(!customer.enabled(env))return page("Customer service disabled","<section>Configure customer runtime secrets and enable the customer service first.</section>",503);
+ if(!customer.enabled(env))return page("Customer service disabled","<section>Check the Master configuration and database connection.</section>",503);
  const id=Number(f.get("id"));
  if(!Number.isSafeInteger(id)||id<1||f.get("confirm")!=="VERIFIED")return json({error:"Confirm that the customer identity and email were independently verified."},400);
  const password=random().slice(0,40),ph=await customer.passwordHash(env,password);
@@ -158,7 +158,7 @@ export default {
  if(request.method==="GET"&&url.pathname==="/health"){
  const row=await env.DB.prepare("SELECT version FROM japz_schema WHERE version=1").first();
  if(!row||row.version!==1)return json({database:"migration_required",authentication:"pending",ready:false},503);
- return json({service:"JAPZ Vision Pro",backend_revision:"customer-create-r2",database:"connected",schema_version:1,authentication:customer.enabled(env)?"customer_enabled":"pending",master_configured:configured(env),customer_email_configured:await customer.mailReady(env),ready:customer.enabled(env)});
+ return json({service:"JAPZ Vision Pro",backend_revision:"customer-create-r3-auto",database:"connected",schema_version:1,authentication:customer.enabled(env)?"customer_enabled":"pending",master_configured:configured(env),customer_email_configured:await customer.mailReady(env),ready:customer.enabled(env)});
  }
  if(url.pathname==="/index.php"&&url.searchParams.get("page")==="master")return await master(env,request,url);
  if(url.pathname==="/api.php")return await customer.api(env,request,url);

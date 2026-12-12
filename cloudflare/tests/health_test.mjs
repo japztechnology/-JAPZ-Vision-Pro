@@ -9,7 +9,7 @@ assert.equal((await worker.fetch(req("/health"),{DB:{prepare:()=>({first:async()
 assert.equal((await worker.fetch(req("/api.php?action=login","POST"),env)).status,503);
 console.log("Health and fail-closed routes passed");
 
-const ownerEnv={MASTER_EMAIL:"owner@example.invalid",MASTER_PASSWORD:"test-only-password-123",DB:{prepare(sql){return {bind(){return this},first:async()=>sql.includes("RETURNING hits")?{hits:1}:null}}}};
+const ownerEnv={MASTER_EMAIL:"owner@example.invalid",MASTER_PASSWORD:"test-only-password-123",DB:{prepare(sql){return {bind(){return this},first:async()=>sql.includes("RETURNING hits")?{hits:1}:sql.includes("SELECT version FROM japz_schema")?{version:1}:null}}}};
 assert.equal((await worker.fetch(req("/index.php?page=master"),{})).status,503);
 res=await worker.fetch(req("/index.php?page=master"),ownerEnv);
 assert.equal(res.status,200);assert.match(await res.text(),/Secure owner sign in/);
@@ -17,7 +17,8 @@ const post=(body,origin="https://test.invalid")=>new Request("https://test.inval
 assert.equal((await worker.fetch(post("action=login","https://evil.invalid"),ownerEnv)).status,403);
 assert.equal((await worker.fetch(post("action=disable&id=1"),ownerEnv)).status,403);
 assert.equal((await worker.fetch(post("action=login&email=owner%40example.invalid&password=invalid"),ownerEnv)).status,403);
-assert.equal((await worker.fetch(req("/api.php?action=login","POST"),ownerEnv)).status,503);
+assert.equal((await worker.fetch(req("/api.php?action=login","POST"),ownerEnv)).status,415);
+assert.equal((await (await worker.fetch(req("/health"),ownerEnv)).json()).ready,true);
 console.log("Master setup gate, login form, invalid password, CSRF and customer API gating passed");
 
 const getForm=await worker.fetch(req("/index.php?page=master"),ownerEnv);
