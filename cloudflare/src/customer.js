@@ -1,3 +1,4 @@
+import {recoveryCodes} from "./recovery.js";
 import {BRAND_IMAGE} from "./brand.js";
 // Cloud customer service. Deliberately separate from owner/admin sessions.
 export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email,configured}){
@@ -30,6 +31,23 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   const actual=await keyOf(env,p,parts[1],parts[0]);let diff=0;
   for(let i=0;i<64;i++)diff|=actual.charCodeAt(i)^parts[2].charCodeAt(i);
   return diff===0;
+ }
+ const otp=recoveryCodes({db,now,rate});
+ async function otpRequest(env,req,d){
+  if(!await mailReady(env))return json({error:"Email service unavailable"},503);
+  const address=emailOf(d.email);if(!validEmail(address))return json({error:"Invalid email"},400);
+  if(!await otp.allowed(env,req,"customer","request",address,3))return json({error:"Too many requests"},429);
+  const u=await db(env,"SELECT id,email,name,auth_epoch,password_hash FROM users WHERE email=? AND role='customer' AND enabled=1 AND verified=1 AND deleted_at IS NULL",address).first();
+  if(u&&/^p[12]:/.test(u.password_hash)){const code=otp.code(),h=await otp.digest(env,"customer",address,code);await env.DB.batch([db(env,"DELETE FROM tokens WHERE user_id=? AND purpose='reset-otp'",u.id),db(env,"INSERT INTO tokens(hash,user_id,purpose,expires,epoch) VALUES(?,?,'reset-otp',?,?)",h,u.id,now()+600,u.auth_epoch)]);if(!await email.send(env,"reset_otp",{...u,otp:code},""))await db(env,"DELETE FROM tokens WHERE hash=? AND purpose='reset-otp'",h).run();}
+  return json({message:"If eligible, a six-digit code has been sent. It expires in 10 minutes."});
+ }
+ async function otpReset(env,req,d){
+  const address=emailOf(d.email);if(!validEmail(address)||!/^\d{6}$/.test(d.code||"")||!validPassword(d.password)||d.password!==d.password_confirm)return json({error:"Enter a valid code and matching passwords"},400);
+  if(!await otp.allowed(env,req,"customer","confirm",address,5))return json({error:"Too many attempts"},429);
+  const h=await otp.digest(env,"customer",address,d.code),t=now(),u=await db(env,"SELECT u.id,u.auth_epoch FROM users u JOIN tokens t ON t.user_id=u.id WHERE u.email=? AND u.role='customer' AND u.enabled=1 AND u.verified=1 AND u.deleted_at IS NULL AND t.hash=? AND t.purpose='reset-otp' AND t.expires>=? AND t.epoch=u.auth_epoch",address,h,t).first();
+  if(!u)return json({error:"Invalid or expired code"},400);
+  const ph=await passwordHash(env,d.password),r=await env.DB.batch([db(env,"UPDATE users SET password_hash=?,auth_epoch=auth_epoch+1 WHERE id=? AND auth_epoch=? AND role='customer' AND enabled=1 AND verified=1 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM tokens WHERE hash=? AND purpose='reset-otp' AND expires>=?)",ph,u.id,u.auth_epoch,h,now()),db(env,"DELETE FROM tokens WHERE hash=? AND purpose='reset-otp'",h)]);
+  return r[0].meta.changes?json({message:"Password changed. Sign in again."}):json({error:"Invalid or expired code"},400);
  }
  const userFields="id,email,name,role,enabled,verified,created_at,last_login,platform,app_version,plan_id,expires_at";
  const publicUser=async(env,id)=>db(env,"SELECT "+userFields+" FROM users WHERE id=? AND role='customer' AND deleted_at IS NULL",id).first();
@@ -86,6 +104,8 @@ export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail,emai
   let d;try{d=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
   if(!d||typeof d!=="object"||Array.isArray(d))return json({error:"Invalid request"},400);
   const action=url.searchParams.get("action");
+  if(action==="reset-otp-request")return otpRequest(env,req,d);
+  if(action==="reset-otp-confirm")return otpReset(env,req,d);
   if(action==="login")return login(env,req,d);
   if(action==="register")return register(env,req,d);
   if(action==="activate-existing")return register(env,req,d,true);

@@ -1,3 +1,4 @@
+import {recoveryCodes} from "./recovery.js";
 // Delegated administrators are separate from customer and Primary Master identities.
 export const schema=[
 "CREATE TABLE IF NOT EXISTS staff_admins(id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT NOT NULL UNIQUE,name TEXT NOT NULL,credential_hash TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),permissions INTEGER NOT NULL DEFAULT 0 CHECK(permissions BETWEEN 0 AND 7),epoch INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,last_login INTEGER,deleted_at INTEGER)",
@@ -5,7 +6,7 @@ export const schema=[
 "CREATE INDEX IF NOT EXISTS staff_session_expiry ON staff_sessions(expires)",
 "CREATE TABLE IF NOT EXISTS staff_activity(id INTEGER PRIMARY KEY AUTOINCREMENT,admin_id INTEGER NOT NULL REFERENCES staff_admins(id),event TEXT NOT NULL,detail TEXT NOT NULL,created_at INTEGER NOT NULL)"
 ];
-export function staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rate,ownerEmail}){
+export function staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rate,ownerEmail,email}){
  const E=esc,base="/index.php?page=master",url=base+"&tab=admins";
  const roleLabels={master:"Secondary Master",admin:"Administrator",staff:"Staff"};
  const roleOf=v=>Object.hasOwn(roleLabels,v)?v:"admin";
@@ -91,6 +92,23 @@ export function staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rat
   else return reply("Invalid operation.");
   const writes=[q];if(action==="staff_save")writes.push(db(env,"INSERT INTO staff_access(admin_id,account_role,permissions) SELECT id,?,? FROM staff_admins WHERE id=? AND changes()>0 ON CONFLICT(admin_id) DO UPDATE SET account_role=excluded.account_role,permissions=excluded.permissions",role,p,id));writes.push(audit(env,s,action,"#"+id));const r=await env.DB.batch(writes);return reply(r[0].meta.changes?"Changes saved. Previous admin sessions revoked.":"No record changed.");
  }
+ const otp=recoveryCodes({db,now,rate});
+ const otpTable="CREATE TABLE IF NOT EXISTS staff_recovery(admin_id INTEGER PRIMARY KEY REFERENCES staff_admins(id) ON DELETE CASCADE,digest TEXT NOT NULL,epoch INTEGER NOT NULL,expires INTEGER NOT NULL)";
+ async function recover(env,req,f){
+  const address=String(f.get("email")||"").trim().toLowerCase(),request=f.get("action")==="staff_otp_request";
+  const reply=(msg,status=200,step=request?"confirm":"request")=>login(msg,status,false,null,step,address);
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)||address.length>254)return reply("Enter a valid email address.",400,"request");
+  if(!await email.ready(env))return reply("Email recovery is unavailable. Contact the Primary Master.",503,"request");
+  if(!await otp.allowed(env,req,"console",request?"request":"confirm",address,request?3:5))return reply("Too many attempts. Try again later.",429,request?"request":"confirm");
+  if(!await ready(env))return reply(request?"If eligible, a code will be sent.":"Invalid or expired code.",request?200:400,"confirm");
+  await db(env,otpTable).run();
+  const u=await db(env,"SELECT id,name,email,epoch FROM staff_admins WHERE email=? AND enabled=1 AND deleted_at IS NULL",address).first();
+  if(request){if(u&&address!==ownerEmail(env)){const code=otp.code(),h=await otp.digest(env,"console",address,code);await db(env,"INSERT INTO staff_recovery(admin_id,digest,epoch,expires) VALUES(?,?,?,?) ON CONFLICT(admin_id) DO UPDATE SET digest=excluded.digest,epoch=excluded.epoch,expires=excluded.expires",u.id,h,u.epoch,now()+600).run();if(!await email.send(env,"reset_otp",{...u,otp:code},""))await db(env,"DELETE FROM staff_recovery WHERE admin_id=? AND digest=?",u.id,h).run();}return reply("If eligible, a six-digit code has been sent. Primary Master recovery uses the hosting account.",200,"confirm");}
+  const password=String(f.get("password")||""),code=String(f.get("code")||"");
+  if(!u||address===ownerEmail(env)||!/^\d{6}$/.test(code)||!validPassword(password)||password!==f.get("password_confirm"))return reply("Invalid code or mismatched password.",400,"confirm");
+  const h=await otp.digest(env,"console",address,code),ph=await passwordHash(password),r=await env.DB.batch([db(env,"UPDATE staff_admins SET credential_hash=?,epoch=epoch+1 WHERE id=? AND epoch=? AND enabled=1 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM staff_recovery WHERE admin_id=? AND digest=? AND epoch=? AND expires>=?)",ph,u.id,u.epoch,u.id,h,u.epoch,now()),db(env,"DELETE FROM staff_recovery WHERE admin_id=? AND digest=?",u.id,h)]);
+  return r[0].meta.changes?login("Password changed. Sign in with your new password."):reply("Invalid or expired code.",400,"confirm");
+ }
  async function signIn(env,req,email,password){
   if(!await ready(env))return login("Sign-in failed.",403);
   if(!await rate(env,req,"staff-login",8))return login("Too many attempts. Try again later.",429);
@@ -145,5 +163,5 @@ export function staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rat
   await env.DB.batch([q,db(env,"INSERT INTO staff_activity(admin_id,event,detail,created_at) SELECT ?,?,?,? WHERE changes()>0",s.u.id,a,"#"+id,now())]);
   return new Response(null,{status:303,headers:{Location:base+"&tab=customers","Cache-Control":"no-store"}});
  }
- return {ownerPage,ownerAction,signIn,session,view,mutate};
+ return {ownerPage,ownerAction,signIn,session,view,mutate,recover};
 }
