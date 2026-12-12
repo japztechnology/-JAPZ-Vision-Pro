@@ -31,7 +31,7 @@ public final class CentralActivity extends Activity {
   status=text("",13,GOLD);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);card.addView(status);
   submit=button(card,sign?"Sign in":registration?"Create my account":"Send email",this::perform,true);
   if(sign){button(card,"Forgot password?",()->switchMode("forgot"),false);button(l,"Create a new account",()->switchMode("register"),false);button(l,"Resend verification email",()->switchMode("resend"),false);}else button(l,"Back to sign in",()->switchMode("login"),false);
-  gap(l,12);TextView foot=text("Internet connection is required to sign in. Your camera connections and credentials stay securely on this device.",12,MUTED);foot.setGravity(Gravity.CENTER);l.addView(foot);
+  if(sign&&Vault.legacyPresent(this)){button(l,"Already had a local account?",()->new AlertDialog.Builder(this).setTitle("Recover your previous workspace").setMessage("Your old local login is not an online account. Register using the SAME email address, verify it, and sign in. Then select Restore previous cameras and enter your old local password. Do not clear app data.").setPositiveButton("Create online account",(a,b)->switchMode("register")).setNegativeButton("Close",null).show(),false);}gap(l,12);TextView foot=text("Internet connection is required to sign in. Your camera connections and credentials stay securely on this device.",12,MUTED);foot.setGravity(Gravity.CENTER);l.addView(foot);
   l.setFocusableInTouchMode(true);l.requestFocus();
  }
  static boolean serviceAvailable(){return !BuildConfig.JAPZ_SERVER_URL.isEmpty();}
