@@ -86,6 +86,31 @@ assert.match(await (await staffView("customers")).text(),/Secure owner sign in/)
 assert.equal((await staffLogin(staffPassword)).status,403);
 console.log("Delegated admin privileges, separate session and owner protections passed");
 
+
+const customerEnv={...env,CUSTOMER_AUTH_ENABLED:"1",CUSTOMER_PEPPER:"b".repeat(64)};
+const api=(action,data,token)=>worker.fetch(new Request(origin+"/api.php?action="+action,{method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify(data)}),customerEnv);
+assert.equal((await api("register",{email:"test@example.invalid",name:"Test",password:"password-test-123"})).status,503);
+assert.equal((await api("login",{email:env.MASTER_EMAIL,password:env.MASTER_PASSWORD})).status,403);
+assert.equal((await worker.fetch(req({action:"customer_provision",id:u.id,confirm:"VERIFIED",csrf},cookie),env)).status,503);
+const provision=await worker.fetch(req({action:"customer_provision",id:u.id,confirm:"VERIFIED",csrf},cookie),customerEnv);
+assert.equal(provision.status,200);
+const generated=(await provision.text()).match(/readonly value='([a-f0-9]{40})'/)[1];
+assert.match(sqlite.prepare("SELECT password_hash FROM users WHERE id=?").get(u.id).password_hash,/^p1:[a-f0-9]{64}:[a-f0-9]{64}$/);
+assert.equal((await api("login",{email:u.email,password:"wrong-password-123"})).status,403);
+const customerLogin=await api("login",{email:u.email,password:generated,platform:"android",version:"11.2"});
+assert.equal(customerLogin.status,200);
+const auth=await customerLogin.json();
+assert.equal(auth.user.role,"customer");assert.equal(auth.user.id,u.id);assert.ok(!("password_hash" in auth.user));
+assert.equal((await api("me",{},auth.token)).status,200);
+assert.equal((await api("plans",{},auth.token)).status,200);
+assert.equal((await api("payment-request",{plan_id:p.id},auth.token)).status,400);
+assert.equal((await api("me",{},cookie.split("=")[1])).status,401);
+await action({action:"disable",id:u.id});
+assert.equal((await api("me",{},auth.token)).status,401);
+await action({action:"enable",id:u.id});
+assert.equal((await api("me",{},auth.token)).status,401);
+console.log("Customer provisioning, password login, session isolation and revocation passed");
+
 await action({action:"delete",id:u.id,confirm:"DELETE"});
 assert.equal(sqlite.prepare("SELECT enabled,deleted_at FROM users WHERE id=?").get(u.id).enabled,0);
 assert.ok(sqlite.prepare("SELECT deleted_at FROM users WHERE id=?").get(u.id).deleted_at);
