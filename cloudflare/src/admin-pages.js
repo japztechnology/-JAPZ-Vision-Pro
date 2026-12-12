@@ -1,7 +1,7 @@
 // Responsive owner console; works in the existing JavaScript-disabled APK.
 export function adminPages({db,esc,now,page,csrf,configured}){
  const base="/index.php?page=master",E=esc;
- const tabs=[["dashboard","Overview"],["customers","Customers"],["plans","Membership plans"],["payments","Payments & refunds"],["activity","Activity log"],["mail","Email history"],["database","Database view"],["settings","Settings"],["profile","My profile"],["admins","Administrators"]];
+ const tabs=[["dashboard","Overview"],["customers","Customers"],["plans","Membership plans"],["payments","Payments & refunds"],["activity","Activity log"],["email","Email settings"],["mail","Email history"],["database","Database view"],["settings","Settings"],["profile","My profile"],["admins","Administrators"]];
  const currencies=["AED","INR","USD","EUR","GBP","SAR"];
  const date=v=>v?new Date(Number(v)*1000).toISOString().replace("T"," ").slice(0,16)+" UTC":"—";
  const money=(n,c)=>E(c)+" "+(Number(n)/100).toFixed(2);
@@ -62,7 +62,7 @@ export function adminPages({db,esc,now,page,csrf,configured}){
    if(tab==="activity"){const rows=await get(env,"SELECT a.id,a.event,a.detail,a.created_at,u.name actor FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 25 OFFSET ?",offset);
     body+=section("Activity history",table(["ID","Actor","Event","Detail","UTC"],rows.map(r=>[E(r.id),E(r.actor||"System"),E(r.event),E(r.detail),E(date(r.created_at))])))+pager(rows);}
    else{const rows=await get(env,"SELECT id,recipient,kind,success,created_at FROM mail_log ORDER BY id DESC LIMIT 25 OFFSET ?",offset);
-    body+=section("Email history",note("Email provider is not connected. No SMTP credentials are displayed.")+table(["Recipient","Type","Result","UTC"],rows.map(r=>[E(r.recipient),E(r.kind),tag(r.success?"Sent":"Failed",!!r.success),E(date(r.created_at))])))+pager(rows);}
+    body+=section("Email history",note("Provider acceptance is not proof of inbox delivery. Configure and test the provider under Email settings. No credentials are displayed.")+table(["Recipient","Type","Result","UTC"],rows.map(r=>[E(r.recipient),E(r.kind),tag(r.success?"Sent":"Failed",!!r.success),E(date(r.created_at))])))+pager(rows);}
   }else if(tab==="database"){
    const defs={users:"id,email,name,role,enabled,verified,created_at,last_login,plan_id,expires_at,deleted_at",plans:"id,name,currency,amount_minor,days,country,enabled",payment_requests:"id,user_id,plan_id,amount_minor,currency,days,status,created_at,reviewed_at",audit:"id,user_id,event,detail,created_at",mail_log:"id,recipient,kind,success,created_at",japz_schema:"version,applied_at"};
    const chosen=Object.hasOwn(defs,url.searchParams.get("table"))?url.searchParams.get("table"):"users",cols=defs[chosen].split(",");
