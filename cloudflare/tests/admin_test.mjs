@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import worker from "../src/index.js";
+const sqlite=new DatabaseSync(":memory:");
+sqlite.exec("PRAGMA foreign_keys=ON");
+sqlite.exec(readFileSync(new URL("../migrations/0001_initial.sql",import.meta.url),"utf8"));
+const DB={
+ prepare(sql){return {args:[],bind(...args){this.args=args;return this},async first(){return sqlite.prepare(sql).get(...this.args)||null},async all(){return {results:sqlite.prepare(sql).all(...this.args)}},async run(){const r=sqlite.prepare(sql).run(...this.args);return {meta:{changes:Number(r.changes)}}}}},
+ async batch(qs){sqlite.exec("BEGIN");try{const r=[];for(const q of qs)r.push(await q.run());sqlite.exec("COMMIT");return r}catch(e){sqlite.exec("ROLLBACK");throw e}}
+};
+const env={DB,MASTER_EMAIL:"owner@example.invalid",MASTER_PASSWORD:"test-only-password-123"};
+const origin="https://test.invalid",base=origin+"/index.php?page=master";
+let res=await worker.fetch(new Request(base),env);
+const loginBody=await res.text(),loginCookie=res.headers.get("Set-Cookie").split(";")[0];
+const loginCsrf=loginBody.match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
+function req(data,cookie,site=origin){return new Request(base,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Cookie:cookie,Origin:site},body:new URLSearchParams(data)})}
+res=await worker.fetch(req({action:"login",email:env.MASTER_EMAIL,password:env.MASTER_PASSWORD,login_csrf:loginCsrf},loginCookie),env);
+assert.equal(res.status,303);
+const cookie=res.headers.get("Set-Cookie").split(";")[0];
+async function view(tab){const r=await worker.fetch(new Request(base+"&tab="+tab,{headers:{Cookie:cookie}}),env);assert.equal(r.status,200,tab);return r.text()}
+const dashboard=await view("dashboard");
+assert.match(dashboard,/Administration overview/);
+const csrf=dashboard.match(/name="csrf" value="([a-f0-9]{64})"/)[1];
+async function action(data){const r=await worker.fetch(req({...data,csrf},cookie),env);assert.equal(r.status,303,JSON.stringify(data));return r}
+await action({action:"customer_create",name:"Example Customer",email:"customer@example.invalid"});
+const u=sqlite.prepare("SELECT * FROM users WHERE role='customer'").get();
+assert.equal(u.enabled,0);assert.equal(u.verified,0);
+await action({action:"plan_create",name:"Basic 15",currency:"AED",amount:"19.99",days:"15",country:"AE"});
+const p=sqlite.prepare("SELECT * FROM plans").get();assert.equal(p.amount_minor,1999);
+await action({action:"membership_set",id:u.id,plan_id:p.id});
+assert.equal(sqlite.prepare("SELECT plan_id FROM users WHERE id=?").get(u.id).plan_id,p.id);
+await action({action:"enable",id:u.id});
+assert.equal(sqlite.prepare("SELECT enabled FROM users WHERE id=?").get(u.id).enabled,1);
+const owner=sqlite.prepare("SELECT id FROM users WHERE role='master'").get();
+assert.equal((await worker.fetch(req({action:"disable",id:owner.id,csrf},cookie),env)).status,409);
+assert.equal((await worker.fetch(req({action:"plan_create",name:"bad",csrf:"bad"},cookie),env)).status,403);
+const pay=sqlite.prepare("INSERT INTO payment_requests(user_id,plan_id,amount_minor,currency,days,reference,created_at) VALUES(?,?,?,?,?,?,?)").run(u.id,p.id,1999,"AED",15,"REF-TEST",1);
+await action({action:"payment_approve",id:Number(pay.lastInsertRowid),confirm:"CONFIRM"});
+let expiry=sqlite.prepare("SELECT expires_at FROM users WHERE id=?").get(u.id).expires_at;
+await action({action:"payment_approve",id:Number(pay.lastInsertRowid),confirm:"CONFIRM"});
+assert.equal(sqlite.prepare("SELECT expires_at FROM users WHERE id=?").get(u.id).expires_at,expiry);
+const duplicate=sqlite.prepare("INSERT INTO payment_requests(user_id,plan_id,amount_minor,currency,days,reference,created_at) VALUES(?,?,?,?,?,?,?)").run(u.id,p.id,1999,"AED",15,"ref-test",1);
+await action({action:"payment_approve",id:Number(duplicate.lastInsertRowid),confirm:"CONFIRM"});
+assert.equal(sqlite.prepare("SELECT status FROM payment_requests WHERE id=?").get(duplicate.lastInsertRowid).status,"pending");
+assert.equal(sqlite.prepare("SELECT expires_at FROM users WHERE id=?").get(u.id).expires_at,expiry);
+await action({action:"payment_reject",id:Number(duplicate.lastInsertRowid)});
+await action({action:"profile_save",name:"Owner Test"});
+await action({action:"support_save",support_email:"support@example.invalid"});
+for(const tab of ["customers","plans","payments","activity","mail","database","settings","profile"])assert.match(await view(tab),/PRIMARY MASTER/,tab);
+const safe=await view("database&table=tokens");assert.doesNotMatch(safe,/PENDING_ONBOARDING|EXTERNAL_OWNER_SECRET|test-only-password-123/);
+await action({action:"delete",id:u.id,confirm:"DELETE"});
+assert.equal(sqlite.prepare("SELECT enabled,deleted_at FROM users WHERE id=?").get(u.id).enabled,0);
+assert.ok(sqlite.prepare("SELECT deleted_at FROM users WHERE id=?").get(u.id).deleted_at);
+await action({action:"sessions_revoke"});
+const after=await worker.fetch(new Request(base,{headers:{Cookie:cookie}}),env);
+assert.match(await after.text(),/Secure owner sign in/);
+assert.equal((await worker.fetch(new Request(origin+"/api.php?action=login",{method:"POST"}),env)).status,503);
+console.log("Master console end-to-end SQLite checks passed (D1 compatibility mock)");
