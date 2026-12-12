@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/health_test.mjs && python3 tests/schema_test.py"
+    "test": "node tests/health_test.mjs && python3 tests/schema_test.py && node --experimental-sqlite tests/admin_test.mjs"
   }
 }
