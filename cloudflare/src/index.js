@@ -67,7 +67,7 @@ async function signIn(env,req,f){
 const email=emailModule({db,esc,now,page,csrf,rate});
 const customer=customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email});
 const staff=staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rate,ownerEmail});
-const dashboard=adminPages({db,esc,now,page,csrf,configured,emailReady:email.ready});
+const dashboard=adminPages({db,esc,now,page,csrf,configured,emailReady:email.ready,customerReady:customer.enabled});
 const mutate=adminActions({db,now,random});
 async function master(env,req,url){
  if(!configured(env))return page("Owner setup required","<section><h2>Owner setup required</h2><p>Configure MASTER_EMAIL and MASTER_PASSWORD in Worker runtime secrets (12–128 characters). No default owner password exists.</p></section>",503);
@@ -96,13 +96,31 @@ async function master(env,req,url){
   return new Response(null,{status:303,headers:{...headers,Location:"/index.php?page=master&tab=customers&notice="+encodeURIComponent(r.meta.changes?"Local test customer created.":"Account already exists. No changes made.")}});
  }
  if(action==="customer_create_direct"){
-  if(env.LOCAL_WORKSPACE==="1"||!customer.enabled(env))return page("Customer service disabled","<section>Enable the online customer service and configure the customer pepper in Cloudflare first. <a href='/index.php?page=master&tab=customers'>Back</a></section>",503);
+  const back=msg=>new Response(null,{status:303,headers:{...headers,Location:"/index.php?page=master&tab=customers&notice="+encodeURIComponent(msg)}});
+  const bad=(msg,status=400)=>page("Customer account not saved","<section><h2>Customer account not saved</h2><p>"+esc(msg)+"</p><p><a href='/index.php?page=master&tab=customers'>Return to customer accounts</a></p></section>",status);
+  if(env.LOCAL_WORKSPACE==="1"||!customer.enabled(env))return bad("Online customer authentication is not configured. Enable CUSTOMER_AUTH_ENABLED=1 and configure the existing CUSTOMER_PEPPER secret (64 lowercase hexadecimal characters) in Cloudflare. Do not replace an existing valid pepper.",503);
   const address=String(f.get("email")||"").trim().toLowerCase(),name=String(f.get("name")||"").trim(),password=String(f.get("password")||"");
-  if(!await rate(env,req,"master-create-customer",30))return json({error:"Too many account creation attempts. Try again later."},429);
-  if(address===ownerEmail(env)||address.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)||!name||name.length>100||!validPassword(password)||password!==f.get("password_confirm")||f.get("confirm")!=="VERIFIED")return page("Check account details","<section>Enter a valid customer name, email and matching JAPZ passwords (12–128 characters). Confirm you have independently verified the customer's email and identity. <a href='/index.php?page=master&tab=customers'>Back to customers</a></section>",400);
-  const ph=await customer.passwordHash(env,password),t=now();
-  const r=await env.DB.batch([db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,?,'customer',1,1,?)",address,name,ph,t),db(env,"INSERT INTO audit(user_id,event,detail,created_at) SELECT ?,'Master created verified customer',?,? WHERE changes()>0",s.u.id,address,t)]);
-  return new Response(null,{status:303,headers:{...headers,Location:"/index.php?page=master&tab=customers&notice="+encodeURIComponent(r[0].meta.changes?"Customer account created. Customer can sign in with the chosen JAPZ password.":"Email already exists. Existing account was not changed.")}});
+  if(!name||name.length>100)return bad("Enter a customer name of 1–100 characters.");
+  if(address.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))return bad("Enter a valid Gmail or other email address.");
+  if(address===ownerEmail(env))return bad("The Master email cannot be used for a customer account.");
+  if(!validPassword(password))return bad("Choose a new JAPZ password containing 12–128 characters.");
+  if(password!==f.get("password_confirm"))return bad("The two passwords do not match.");
+  if(f.get("confirm")!=="VERIFIED")return bad("Confirm that you have independently verified the customer identity and control of this email.");
+  if(!await rate(env,req,"master-create-customer",30))return bad("Too many account creation attempts. Try again later.",429);
+  try{
+   const old=await db(env,"SELECT id,email,role,enabled,verified,password_hash,deleted_at FROM users WHERE email=?",address).first();
+   const pendingId=Number(f.get("pending_id")||0);
+   if(old&&!(Number.isSafeInteger(pendingId)&&pendingId===old.id&&old.role==="customer"&&old.deleted_at==null&&old.verified===0&&old.enabled===0&&old.password_hash==="PENDING_ONBOARDING"))return back("Email already exists. No account was overwritten. If it is a pending record, use its Complete pending account form.");
+   if(!old&&pendingId)return bad("The pending record is no longer available. Refresh the customer list.",409);
+   const ph=await customer.passwordHash(env,password),t=now();
+   const q=old?db(env,"UPDATE users SET name=?,password_hash=?,enabled=1,verified=1,auth_epoch=auth_epoch+1 WHERE id=? AND email=? AND role='customer' AND deleted_at IS NULL AND enabled=0 AND verified=0 AND password_hash='PENDING_ONBOARDING'",name,ph,old.id,address):db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,?,'customer',1,1,?)",address,name,ph,t);
+   const r=await env.DB.batch([q,db(env,"INSERT INTO audit(user_id,event,detail,created_at) SELECT ?,'Master created verified customer',?,? WHERE changes()>0",s.u.id,address,t)]);
+   return back(r[0].meta.changes?"Customer account saved and activated. Customer can now sign in using the chosen JAPZ password.":"Account already exists or changed. No account was overwritten.");
+  }catch(e){
+   // Do not log passwords, request bodies, hashes or secret values.
+   console.error("Master customer creation failed",e?.name||"Error");
+   return bad("The server could not save the account. Check the Cloudflare Worker logs and D1 database binding, then retry. If the email is already listed, do not create a duplicate.",503);
+  }
  }
  const emailHandled=await email.mutate(env,s,f,req);if(emailHandled)return emailHandled;
  const staffHandled=await staff.ownerAction(env,s,f);if(staffHandled)return staffHandled;
@@ -140,7 +158,7 @@ export default {
  if(request.method==="GET"&&url.pathname==="/health"){
  const row=await env.DB.prepare("SELECT version FROM japz_schema WHERE version=1").first();
  if(!row||row.version!==1)return json({database:"migration_required",authentication:"pending",ready:false},503);
- return json({service:"JAPZ Vision Pro",database:"connected",schema_version:1,authentication:customer.enabled(env)?"customer_enabled":"pending",master_configured:configured(env),customer_email_configured:await customer.mailReady(env),ready:customer.enabled(env)});
+ return json({service:"JAPZ Vision Pro",backend_revision:"customer-create-r2",database:"connected",schema_version:1,authentication:customer.enabled(env)?"customer_enabled":"pending",master_configured:configured(env),customer_email_configured:await customer.mailReady(env),ready:customer.enabled(env)});
  }
  if(url.pathname==="/index.php"&&url.searchParams.get("page")==="master")return await master(env,request,url);
  if(url.pathname==="/api.php")return await customer.api(env,request,url);

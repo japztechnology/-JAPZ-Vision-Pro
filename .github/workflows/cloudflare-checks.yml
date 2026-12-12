@@ -16,3 +16,14 @@ jobs:
       - name: Test schema and health routes
         working-directory: cloudflare
         run: npm test
+  live-status:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Read public health status (no credentials or writes)
+        shell: bash
+        run: |
+          if curl --fail --silent --show-error --max-time 20 https://japz-vision-pro.japztechnology.workers.dev/health -o /tmp/japz-health.json; then
+            jq '{database,authentication,ready,master_configured,customer_email_configured,backend_revision}' /tmp/japz-health.json
+          else
+            echo "::warning::Live health endpoint unavailable; deployment not verified."
+          fi

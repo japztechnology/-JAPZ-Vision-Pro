@@ -144,6 +144,20 @@ assert.equal(sqlite.prepare("SELECT password_hash FROM users WHERE email=?").get
 const directLogin=await worker.fetch(new Request(origin+"/api.php?action=login",{method:"POST",headers:{"Content-Type":"application/json","CF-Connecting-IP":"192.0.2.91"},body:JSON.stringify({email:direct.email,password:direct.password,platform:"android",version:"11.9"})}),customerEnv);
 assert.equal(directLogin.status,200);assert.equal((await directLogin.json()).user.email,direct.email);
 assert.doesNotMatch(await view("customers"),/direct-test-pass-123/);
+const pendingEmail="pending-direct@example.invalid";
+await action({action:"customer_create",name:"Pending direct",email:pendingEmail});
+const pending=sqlite.prepare("SELECT * FROM users WHERE email=?").get(pendingEmail);
+const complete={...direct,email:pendingEmail,pending_id:String(pending.id)};
+assert.equal((await directReq({...complete,pending_id:""})).status,303);
+assert.equal(sqlite.prepare("SELECT verified FROM users WHERE id=?").get(pending.id).verified,0);
+assert.match(await view("customers"),/Complete pending account/);
+assert.equal((await directReq(complete)).status,303);
+const finished=sqlite.prepare("SELECT * FROM users WHERE id=?").get(pending.id);
+assert.equal(finished.enabled,1);assert.equal(finished.verified,1);
+assert.equal((await directReq({...complete,password:"another-test-pass-456",password_confirm:"another-test-pass-456"})).status,303);
+assert.equal(sqlite.prepare("SELECT password_hash FROM users WHERE id=?").get(pending.id).password_hash,finished.password_hash);
+const disabled=await worker.fetch(req(direct,cookie),env);
+assert.equal(disabled.status,503);assert.match(await disabled.text(),/CUSTOMER_AUTH_ENABLED/);
 console.log("Master-created customer immediate login, confirmation, duplicate protection and password confidentiality passed");
 
 
