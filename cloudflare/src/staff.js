@@ -27,6 +27,8 @@ export function staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rat
   b+=section("Create administrator",form("staff_create","",'<label>Name</label><input name="name" required maxlength="100"><label>Email</label><input name="email" type="email" required maxlength="254">'+fields(),"Create administrator")+ '<p class="muted">A strong generated password is displayed once. Send it privately to the administrator.</p>');
   const rows=(await db(env,"SELECT id,email,name,permissions,enabled,last_login FROM staff_admins WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 100").all()).results;
   for(const u of rows)b+=section(u.name,'<p>'+E(u.email)+' · '+(u.enabled?"Enabled":"Disabled")+'</p>'+form("staff_save",u.id,'<label>Name</label><input name="name" required maxlength="100" value="'+E(u.name)+'">'+fields(u.permissions),"Save privileges")+form(u.enabled?"staff_disable":"staff_enable",u.id,"",u.enabled?"Disable admin":"Enable admin")+form("staff_reset",u.id,"","Generate new password")+form("staff_delete",u.id,'<label>Type DELETE</label><input name="confirm" required maxlength="6">',"Delete admin"));
+  const history=(await db(env,"SELECT h.event,h.detail,h.created_at,a.name FROM staff_activity h JOIN staff_admins a ON a.id=h.admin_id ORDER BY h.id DESC LIMIT 50").all()).results;
+  b+=section("Recent administrator activity",history.length?history.map(h=>'<p>'+E(h.name)+' · '+E(h.event)+' · '+E(h.detail)+' <small>'+E(new Date(h.created_at*1000).toISOString())+'</small></p>').join(""):"No activity recorded.");
   return page("Administrators",b);
  }
  async function ownerAction(env,s,f){
