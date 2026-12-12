@@ -111,6 +111,29 @@ await action({action:"enable",id:u.id});
 assert.equal((await api("me",{},auth.token)).status,401);
 console.log("Customer provisioning, password login, session isolation and revocation passed");
 
+
+const emailView=await view("email");
+assert.match(emailView,/Email settings/);assert.match(emailView,/Preview/);assert.match(emailView,/Not configured/);
+await action({action:"mail_sender",sender:"JAPZ Support"});
+await action({action:"mail_save",template:"verify",subject:"Welcome {{name}}",body:"Hello {{name}} <script>alert(1)</script>",button:"Verify now"});
+const emailPreview=await view("email&template=verify");
+assert.match(emailPreview,/Welcome Example Customer/);
+assert.match(emailPreview,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+assert.doesNotMatch(emailPreview,/<script>alert\(1\)<\/script>/);
+assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='mail_sender_name'").get().value,"JAPZ Support");
+let sent=null;const previousFetch=globalThis.fetch;
+globalThis.fetch=async(url,opts)=>{assert.equal(url,"https://api.resend.com/emails");sent=JSON.parse(opts.body);return new Response("{}",{status:200});};
+try{
+const configuredEmailEnv={...env,RESEND_API_KEY:"mock-test-key",MAIL_FROM:"sender@example.invalid"};
+const t=await worker.fetch(req({action:"mail_test",csrf},cookie),configuredEmailEnv);
+assert.equal(t.status,303);assert.equal(sent.to[0],env.MASTER_EMAIL);assert.equal(sent.from,"JAPZ Support <sender@example.invalid>");
+assert.match(sent.html,/JAPZ/);
+assert.equal(sqlite.prepare("SELECT success FROM mail_log WHERE kind='test'").get().success,1);
+}finally{globalThis.fetch=previousFetch;}
+await action({action:"mail_restore",template:"verify"});
+assert.match(await view("email&template=verify"),/Verify your JAPZ account/);
+console.log("Email settings, safe preview, template restore and mocked test delivery passed");
+
 await action({action:"delete",id:u.id,confirm:"DELETE"});
 assert.equal(sqlite.prepare("SELECT enabled,deleted_at FROM users WHERE id=?").get(u.id).enabled,0);
 assert.ok(sqlite.prepare("SELECT deleted_at FROM users WHERE id=?").get(u.id).deleted_at);
