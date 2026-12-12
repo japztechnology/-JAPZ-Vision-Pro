@@ -1,0 +1,130 @@
+// Cloud customer service. Deliberately separate from owner/admin sessions.
+export function customers({db,esc,now,random,hash,page,json,rate,ownerEmail}){
+ const origin="https://japz-vision-pro.japztechnology.workers.dev",enc=new TextEncoder();
+ const emailOf=x=>String(x??"").trim().toLowerCase();
+ const validEmail=e=>e.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+ const validPassword=p=>typeof p==="string"&&p.length>=12&&p.length<=128;
+ const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
+ const enabled=env=>env.CUSTOMER_AUTH_ENABLED==="1"&&typeof env.CUSTOMER_PEPPER==="string"&&/^[a-f0-9]{64}$/.test(env.CUSTOMER_PEPPER);
+ const mailReady=env=>enabled(env)&&!!env.RESEND_API_KEY&&!!env.MAIL_FROM;
+ const keyOf=async(env,p,salt)=>{
+  const pepper=await crypto.subtle.importKey("raw",enc.encode(env.CUSTOMER_PEPPER),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const pre=await crypto.subtle.sign("HMAC",pepper,enc.encode(p));
+  const key=await crypto.subtle.importKey("raw",pre,"PBKDF2",false,["deriveBits"]);
+  return hex(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:enc.encode(salt),iterations:100000},key,256));
+ };
+ const passwordHash=async(env,p)=>{const salt=random();return "p1:"+salt+":"+await keyOf(env,p,salt)};
+ async function passwordOK(env,p,stored){
+  const parts=String(stored||"").split(":");
+  if(parts[0]!=="p1"||!/^[a-f0-9]{64}$/.test(parts[1]||"")||!/^[a-f0-9]{64}$/.test(parts[2]||""))return false;
+  const actual=await keyOf(env,p,parts[1]);let diff=0;
+  for(let i=0;i<64;i++)diff|=actual.charCodeAt(i)^parts[2].charCodeAt(i);
+  return diff===0;
+ }
+ const userFields="id,email,name,role,enabled,verified,created_at,last_login,platform,app_version,plan_id,expires_at";
+ const publicUser=async(env,id)=>db(env,"SELECT "+userFields+" FROM users WHERE id=? AND role='customer' AND deleted_at IS NULL",id).first();
+ async function token(env,u,purpose,ttl){
+  const raw=random(),digest=await hash(raw);
+  await db(env,"INSERT INTO tokens(hash,user_id,purpose,expires,epoch) VALUES(?,?,?,?,?)",digest,u.id,purpose,now()+ttl,u.auth_epoch).run();
+  return raw;
+ }
+ async function mail(env,u,purpose){
+  if(!mailReady(env))return false;
+  const raw=await token(env,u,purpose,1800),link=origin+"/index.php?page="+purpose+"&token="+raw;
+  let ok=false;
+  try{const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:env.MAIL_FROM,to:[u.email],subject:purpose==="verify"?"Verify your JAPZ account":"Reset your JAPZ password",text:"Open this link within 30 minutes: "+link+"\nIf you did not request this, ignore the message."})});ok=r.ok;}catch{}
+  await db(env,"INSERT INTO mail_log(recipient,kind,success,created_at) VALUES(?,?,?,?)",u.email,purpose,ok?1:0,now()).run();
+  return ok;
+ }
+ async function session(env,req){
+  const raw=(req.headers.get("Authorization")||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  if(!raw)return null;
+  const digest=await hash(raw);
+  const u=await db(env,"SELECT u.id,u.email,u.name,u.role,u.enabled,u.verified,u.plan_id,u.expires_at FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.hash=? AND t.purpose='api' AND t.expires>=? AND t.epoch=u.auth_epoch AND u.role='customer' AND u.enabled=1 AND u.verified=1 AND u.deleted_at IS NULL",digest,now()).first();
+  return u?{u,digest}:null;
+ }
+ async function login(env,req,d){
+  const email=emailOf(d.email),password=d.password;
+  if(!await rate(env,req,"customer-login",12))return json({error:"Too many attempts"},429);
+  if(!validEmail(email)||!validPassword(password))return json({error:"Sign-in failed"},403);
+  const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer' AND enabled=1 AND verified=1 AND deleted_at IS NULL",email).first();
+  if(!u||!await passwordOK(env,password,u.password_hash))return json({error:"Sign-in failed"},403);
+  const platform=["android","windows","web"].includes(d.platform)?d.platform:"other",version=/^[a-zA-Z0-9._-]{1,30}$/.test(d.version||"")?d.version:"";
+  const raw=await token(env,u,"api",86400);
+  await env.DB.batch([db(env,"UPDATE users SET last_login=?,platform=?,app_version=? WHERE id=?",now(),platform,version,u.id),db(env,"INSERT INTO audit(user_id,event,detail,created_at) VALUES(?,'Customer login',?,?)",u.id,platform+" "+version,now())]);
+  return json({token:raw,expires_in:86400,user:await publicUser(env,u.id)});
+ }
+ async function register(env,req,d){
+  if(!mailReady(env))return json({error:"Public registration is unavailable"},503);
+  if(!await rate(env,req,"customer-register",3))return json({error:"Too many attempts"},429);
+  const email=emailOf(d.email),name=String(d.name||"").trim(),password=d.password;
+  if(!validEmail(email)||email===ownerEmail(env)||!name||name.length>100||!validPassword(password))return json({error:"Enter a valid email, name and 12-character or longer password"},400);
+  const ph=await passwordHash(env,password);
+  const result=await db(env,"INSERT OR IGNORE INTO users(email,name,password_hash,role,enabled,verified,created_at) VALUES(?,?,?,'customer',1,0,?)",email,name,ph,now()).run();
+  if(result.meta.changes){const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer'",email).first();if(u)await mail(env,u,"verify");}
+  return json({message:"If eligible, a verification email will be sent."},201);
+ }
+ async function requestLink(env,req,d,purpose){
+  if(!mailReady(env))return json({error:"Email service unavailable"},503);
+  if(!await rate(env,req,"customer-"+purpose,4))return json({error:"Too many attempts"},429);
+  const email=emailOf(d.email);
+  if(validEmail(email)){const u=await db(env,"SELECT * FROM users WHERE email=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND verified=?",email,purpose==="verify"?0:1).first();if(u&&String(u.password_hash).startsWith("p1:"))await mail(env,u,purpose);}
+  return json({message:"If eligible, an email will be sent."});
+ }
+ async function api(env,req,url){
+  if(!enabled(env))return json({error:"Customer service not enabled"},503);
+  if(req.method!=="POST")return json({error:"POST required"},405);
+  if(!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))return json({error:"JSON required"},415);
+  const raw=await req.text();if(raw.length>16384)return json({error:"Request too large"},413);
+  let d;try{d=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
+  if(!d||typeof d!=="object"||Array.isArray(d))return json({error:"Invalid request"},400);
+  const action=url.searchParams.get("action");
+  if(action==="login")return login(env,req,d);
+  if(action==="register")return register(env,req,d);
+  if(action==="verify-request"||action==="reset-request")return requestLink(env,req,d,action==="verify-request"?"verify":"reset");
+  const s=await session(env,req);if(!s)return json({error:"Session expired or account unavailable"},401);
+  if(action==="me")return json({user:s.u,membership_active:Number(s.u.expires_at)>now(),payments_enabled:false});
+  if(action==="logout"){await db(env,"DELETE FROM tokens WHERE hash=? AND purpose='api'",s.digest).run();return json({ok:true});}
+  if(action==="plans")return json({payments_enabled:false,plans:(await db(env,"SELECT id,name,currency,amount_minor,days,country FROM plans WHERE enabled=1 ORDER BY currency,amount_minor LIMIT 200").all()).results,checkout_url:"",bank_instructions:""});
+  if(action==="payments")return json({payments:(await db(env,"SELECT p.id,p.amount_minor,p.currency,p.days,p.reference,p.status,p.created_at,p.reviewed_at,l.name AS plan FROM payment_requests p JOIN plans l ON p.plan_id=l.id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 100",s.u.id).all()).results});
+  if(action==="refund-request"){
+   const id=Number(d.id);if(!Number.isSafeInteger(id)||id<1)return json({error:"Invalid payment"},400);
+   const r=await db(env,"UPDATE payment_requests SET status='refund_requested' WHERE id=? AND user_id=? AND status='approved'",id,s.u.id).run();
+   return r.meta.changes?json({ok:true}):json({error:"Refund not eligible"},409);
+  }
+  return json({error:"Operation unavailable"},400);
+ }
+ function form(p,fields,label){return '<form method="post" action="/index.php?page='+p+'">'+fields+'<button>'+label+'</button></form>'}
+ const input=(label,name,type="text",value="")=>'<label>'+esc(label)+'</label><input required name="'+name+'" type="'+type+'" value="'+esc(value)+'" maxlength="'+(type==="password"?128:254)+'">';
+ async function web(env,req,url){
+  if(!enabled(env))return page("Customer service","<section>Customer service is not enabled.</section>",503);
+  const p=url.searchParams.get("page");
+  if(!["register","forgot","resend","verify","reset"].includes(p))return json({error:"Unknown operation"},404);
+  if(!mailReady(env))return page("Email unavailable","<section>Customer email service is not configured.</section>",503);
+  const rawToken=url.searchParams.get("token")||"";
+  if(req.method==="GET"){
+   if(p==="register")return page("Customer registration",'<section><h2>JAPZ customer registration</h2>'+form(p,input("Name","name")+input("Email","email","email")+input("Password (12 characters minimum)","password","password"),"Create account")+'</section>');
+   if(p==="forgot"||p==="resend")return page("Customer email",'<section><h2>'+ (p==="forgot"?"Reset password":"Resend verification")+'</h2>'+form(p,input("Email","email","email"),"Send email")+'</section>');
+   if(!/^[a-f0-9]{64}$/.test(rawToken))return page("Invalid link","<section>Invalid or expired link.</section>",400);
+   return page("Confirm account action",'<section><h2>'+ (p==="verify"?"Verify email":"Choose new password")+'</h2>'+form(p,'<input type="hidden" name="token" value="'+rawToken+'">'+(p==="reset"?input("New password (12 characters minimum)","password","password"):""),"Confirm")+'</section>');
+  }
+  if(req.method!=="POST")return json({error:"Method not allowed"},405);
+  const o=req.headers.get("Origin");if((o&&o!=="null"&&o!==url.origin)||req.headers.get("Sec-Fetch-Site")==="cross-site")return json({error:"Origin rejected"},403);
+  if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers.get("Content-Type")||""))return json({error:"Unsupported content type"},415);
+  const raw=await req.text();if(raw.length>4096)return json({error:"Request too large"},413);
+  const d=Object.fromEntries(new URLSearchParams(raw));
+  if(p==="register"||p==="forgot"||p==="resend"){
+   const r=p==="register"?await register(env,req,d):await requestLink(env,req,d,p==="forgot"?"reset":"verify");
+   const result=await r.json();return page("JAPZ customer",'<section>'+esc(result.message||result.error)+'</section>',r.status);
+  }
+  if(!await rate(env,req,"customer-link-confirm",10))return page("Rate limit","<section>Too many attempts.</section>",429);
+  if(!/^[a-f0-9]{64}$/.test(d.token||"")||(p==="reset"&&!validPassword(d.password)))return page("Invalid request","<section>Invalid link or password.</section>",400);
+  const digest=await hash(d.token),t=now(),u=await db(env,"SELECT u.id,u.auth_epoch FROM users u JOIN tokens t ON t.user_id=u.id WHERE t.hash=? AND t.purpose=? AND t.expires>=? AND t.epoch=u.auth_epoch AND u.role='customer' AND u.enabled=1 AND u.deleted_at IS NULL",digest,p,t).first();
+  if(!u)return page("Invalid link","<section>Link expired or already used.</section>",400);
+  const pass=p==="reset"?await passwordHash(env,d.password):null;
+  const update=p==="verify"?db(env,"UPDATE users SET verified=1,auth_epoch=auth_epoch+1 WHERE id=? AND auth_epoch=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM tokens WHERE hash=? AND purpose='verify' AND expires>=?)",u.id,u.auth_epoch,digest,t):db(env,"UPDATE users SET password_hash=?,auth_epoch=auth_epoch+1 WHERE id=? AND auth_epoch=? AND role='customer' AND enabled=1 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM tokens WHERE hash=? AND purpose='reset' AND expires>=?)",pass,u.id,u.auth_epoch,digest,t);
+  const results=await env.DB.batch([update,db(env,"DELETE FROM tokens WHERE hash=?",digest)]);
+  return page("JAPZ account",'<section>'+(results[0].meta.changes?"Completed. Open JAPZ Vision Pro to sign in.":"Link expired or account changed.")+'</section>',results[0].meta.changes?200:400);
+ }
+ return {enabled,mailReady,api,web,passwordHash};
+}
