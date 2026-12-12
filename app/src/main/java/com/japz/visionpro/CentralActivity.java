@@ -25,12 +25,17 @@ public final class CentralActivity extends Activity {
   String requested=getIntent().getStringExtra("auth_mode"),address=getIntent().getStringExtra("email");
   boolean signedOut=getIntent().getBooleanExtra("signed_out",false),resetNotice=getIntent().getBooleanExtra("reset_notice",false);
   boolean recovery="register".equals(requested)||"forgot".equals(requested);
-  autoFingerprint=!recovery&&!signedOut&&!resetNotice&&BiometricAccess.enabled(this)&&BiometricAccess.available(this);
+  autoFingerprint=!recovery&&!signedOut&&!resetNotice&&BiometricAccess.enabled(this);
   render(recovery?requested:autoFingerprint?"fingerprint":"login",address==null?"":address);
   if(resetNotice)status.setText("Request a six-digit security code to reset your password.");else if(signedOut)status.setText("You signed out securely.");else if(getIntent().getBooleanExtra("locked",false))status.setText("Workspace locked. Authenticate to continue.");
-  if(!autoFingerprint)UpdateChecker.check(this,false);
+  if(!autoFingerprint)UpdateChecker.check(this,false);else if(getIntent().getBooleanExtra("retry_only",false)){autoFingerprint=false;status.setText("Connection unavailable. Tap fingerprint to try again.");}
  }
- @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus&&autoFingerprint&&!autoAttempted&&!busy&&mode.equals("fingerprint")&&!isFinishing()&&!isDestroyed()){autoAttempted=true;unlockBiometric();}}
+ @Override protected void onPostResume(){super.onPostResume();requestAutomaticFingerprint();}
+ @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)requestAutomaticFingerprint();}
+ private void requestAutomaticFingerprint(){
+  if(!autoFingerprint||autoAttempted||busy||!"fingerprint".equals(mode)||isFinishing()||isDestroyed())return;
+  getWindow().getDecorView().post(()->{if(!autoFingerprint||autoAttempted||busy||!"fingerprint".equals(mode)||isFinishing()||isDestroyed())return;autoAttempted=true;unlockBiometric();});
+ }
  void switchMode(String next){autoFingerprint=false;String address=email==null?lastAddress:email.getText().toString();render(next,address);}
  void render(String next,String address){
   mode=next;lastAddress=address;email=null;name=null;password=null;confirm=null;otp=null;enableFingerprint=null;
@@ -97,8 +102,8 @@ public final class CentralActivity extends Activity {
  }
  void unlockBiometric(){
   if(busy||local)return;autoAttempted=true;busy=true;submit.setEnabled(false);status.setText("Authenticate on this device…");
-  BiometricAccess.unlock(this,(token,error)->{if(isFinishing()||isDestroyed())return;if(error!=null){busy=false;String message=error;if(!BiometricAccess.enabled(this)||!BiometricAccess.available(this)||error.equals("Use your password to sign in.")){switchMode("login");}submit.setEnabled(true);status.setText(message);return;}
-   status.setText("Checking your secure session…");new Thread(()->{try{CentralSession session=CentralSession.resume(endpoint(),token);runOnUiThread(()->{if(isFinishing()||isDestroyed())return;openWorkspace(session);});}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;submit.setEnabled(true);if(e.getMessage()!=null&&e.getMessage().contains("(401)")){BiometricAccess.clear(this);switchMode("login");}status.setText("Session unavailable. Sign in using your password or try again.");});}}).start();
+  BiometricAccess.unlock(this,(token,error)->{if(isFinishing()||isDestroyed())return;if(error!=null){busy=false;String message=error;if(!BiometricAccess.enabled(this)||error.equals("Use your password to sign in.")){switchMode("login");}submit.setEnabled(true);status.setText(message);return;}
+   status.setText("Checking your secure session…");new Thread(()->{try{CentralSession session=CentralSession.resume(endpoint(),token);runOnUiThread(()->{if(isFinishing()||isDestroyed())return;openWorkspace(session);});}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;submit.setEnabled(true);if(e.getMessage()!=null&&(e.getMessage().contains("(401)")||e.getMessage().contains("(403)")||e.getMessage().equals("Account unavailable."))){BiometricAccess.clear(this);switchMode("login");}status.setText("Session unavailable. Sign in using your password or try again.");});}}).start();
   });
  }
  void openWorkspace(CentralSession authorized){CentralSession.current=authorized;getSharedPreferences("japz_service",0).edit().putBoolean("enabled",true).apply();if(password!=null)password.setText("");startActivity(new Intent(this,MainActivity.class).putExtra("online",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));finish();}

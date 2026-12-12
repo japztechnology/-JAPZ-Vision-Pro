@@ -37,7 +37,7 @@ final class BiometricAccess {
  }
  private static void prompt(Activity a,Cipher cipher,String title,java.util.function.Consumer<Cipher> success,Result r){
   java.util.concurrent.atomic.AtomicBoolean completed=new java.util.concurrent.atomic.AtomicBoolean(false);
-  BiometricPrompt.Builder b=new BiometricPrompt.Builder(a).setTitle(title).setSubtitle("JAPZ Vision Pro · Secure device authentication").setNegativeButton("Use password / cancel",a.getMainExecutor(),(d,n)->{if(completed.compareAndSet(false,true)&&!a.isFinishing()&&!a.isDestroyed())r.done(null,"Use your password to sign in.");});
+  BiometricPrompt.Builder b=new BiometricPrompt.Builder(a).setTitle(title).setSubtitle("JAPZ Vision Pro · Secure device authentication").setNegativeButton("Use password",a.getMainExecutor(),(d,n)->{if(completed.compareAndSet(false,true)&&!a.isFinishing()&&!a.isDestroyed())r.done(null,"Use your password to sign in.");});
   if(Build.VERSION.SDK_INT>=30)b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG);
   b.build().authenticate(new BiometricPrompt.CryptoObject(cipher),new CancellationSignal(),a.getMainExecutor(),new BiometricPrompt.AuthenticationCallback(){
    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult x){if(!completed.compareAndSet(false,true)||a.isFinishing()||a.isDestroyed())return;try{Cipher c=x.getCryptoObject().getCipher();if(c==null)throw new IllegalStateException();success.accept(c);}catch(Exception e){r.done(null,"Biometric authentication could not be completed.");}}
@@ -51,7 +51,8 @@ final class BiometricAccess {
   }catch(Exception e){clear(a);r.done(null,"Biometric key unavailable. Use password sign-in.");}
  }
  static void unlock(Activity a,Result r){
-  if(!available(a)||!enabled(a)){r.done(null,"Fingerprint unlock is unavailable. Use your password.");return;}
+  if(!enabled(a)){r.done(null,"Use your password to sign in.");return;}
+  if(Build.VERSION.SDK_INT<28){r.done(null,"Fingerprint authentication requires Android 9 or later.");return;}
   try{String[] p=a.getSharedPreferences(PREF,0).getString("session","").split(":",2);Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,Base64.decode(p[0],Base64.NO_WRAP)));
    prompt(a,c,"Unlock your camera workspace",cipher->{try{String token=new String(cipher.doFinal(Base64.decode(p[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);if(!token.matches("[a-f0-9]{64}"))throw new IllegalStateException();r.done(token,null);}catch(Exception e){clear(a);r.done(null,"Biometric session changed. Sign in using your password.");}},r);
   }catch(Exception e){clear(a);r.done(null,"Biometric enrollment or key changed. Sign in with your password.");}
