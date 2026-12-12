@@ -95,6 +95,31 @@ assert.equal(sqlite.prepare("SELECT enabled FROM users WHERE id=?").get(owner.id
 await action({action:"staff_disable",id:staffId});
 assert.match(await (await staffView("customers")).text(),/Secure owner sign in/);
 assert.equal((await staffLogin(staffPassword)).status,403);
+assert.match(await view("admins&group=master"),/Create Secondary Master account/);
+assert.match(await view("admins&group=admin"),/Create Administrator account/);
+assert.match(await view("admins&group=staff"),/Create Staff account/);
+await action({action:"staff_save",id:staffId,name:"Operator",account_role:"staff",view:"1",status:"1"});
+assert.equal(sqlite.prepare("SELECT account_role FROM staff_access WHERE admin_id=?").get(staffId).account_role,"staff");
+assert.equal(sqlite.prepare("SELECT permissions FROM staff_access WHERE admin_id=?").get(staffId).permissions,9);
+assert.match(await view("admins&group=staff"),/Operator/);
+await action({action:"staff_enable",id:staffId});
+staffRes=await staffLogin(staffPassword);assert.equal(staffRes.status,303);
+staffCookie=staffRes.headers.get("Set-Cookie").split(";")[0];
+const limitedBody=await (await staffView("customers")).text();
+assert.doesNotMatch(limitedBody,/Save name/);
+staffCsrf=limitedBody.match(/name="csrf" value="([a-f0-9]{64})"/)[1];
+assert.equal((await worker.fetch(req({action:"staff_customer_edit",id:u.id,name:"Denied",csrf:staffCsrf},staffCookie),env)).status,403);
+assert.equal((await worker.fetch(req({action:"db_plan_delete",id:p.id,confirm:"DELETE",csrf:staffCsrf},staffCookie),env)).status,403);
+await action({action:"staff_disable",id:staffId});
+assert.match(await view("database&table=plans&record="+p.id+"&mode=edit"),/Edit database record/);
+await action({action:"db_plan_delete",id:p.id,confirm:"DELETE"});
+assert.ok(sqlite.prepare("SELECT id FROM plans WHERE id=?").get(p.id));
+await action({action:"plan_create",name:"Unused test plan",currency:"AED",amount:"1.00",days:"1",country:"ALL"});
+const unused=sqlite.prepare("SELECT id FROM plans WHERE name='Unused test plan'").get().id;
+await action({action:"db_plan_delete",id:unused,confirm:"DELETE"});
+assert.equal(sqlite.prepare("SELECT id FROM plans WHERE id=?").get(unused),undefined);
+console.log("Role separation, independent permissions, and protected database deletion passed");
+
 console.log("Delegated admin privileges, separate session and owner protections passed");
 
 
