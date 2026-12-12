@@ -1,3 +1,4 @@
+import {emailModule} from "./email.js";
 import {BRAND_IMAGE} from "./brand.js";
 import {customers} from "./customer.js";
 import {staffModule} from "./staff.js";
@@ -62,20 +63,21 @@ async function signIn(env,req,f){
  db(env,"INSERT INTO audit(user_id,event,detail,created_at) VALUES(?,'Master login','Private console',?)",u.id,t)]);
  return redirect(token);
 }
-const customer=customers({db,esc,now,random,hash,page,json,rate,ownerEmail});
+const email=emailModule({db,esc,now,page,csrf,rate});
+const customer=customers({db,esc,now,random,hash,page,json,rate,ownerEmail,email});
 const staff=staffModule({db,esc,now,random,hash,page,csrf,redirect,login,rate,ownerEmail});
 const dashboard=adminPages({db,esc,now,page,csrf,configured});
 const mutate=adminActions({db,now,random});
 async function master(env,req,url){
  if(!configured(env))return page("Owner setup required","<section><h2>Owner setup required</h2><p>Configure MASTER_EMAIL and MASTER_PASSWORD in Worker runtime secrets (12–128 characters). No default owner password exists.</p></section>",503);
- if(req.method==="GET"){const s=await session(env,req);return !s?login():s.staff?staff.view(env,s,url):url.searchParams.get("tab")==="admins"?staff.ownerPage(env,s):dashboard(env,s,url);}
+ if(req.method==="GET"){const s=await session(env,req);return !s?login():s.staff?staff.view(env,s,url):url.searchParams.get("tab")==="admins"?staff.ownerPage(env,s):url.searchParams.get("tab")==="email"?email.view(env,s,url):dashboard(env,s,url);}
  if(req.method!=="POST")return json({error:"Method not allowed"},405);
  // Same-origin form submissions may omit Origin or send "null" under no-referrer.
 // Explicit foreign origins and cross-site fetch metadata still fail closed.
  const origin=req.headers.get("Origin");
  if((origin!==null&&origin!=="null"&&origin!==url.origin)||req.headers.get("Sec-Fetch-Site")==="cross-site")return json({error:"Origin rejected"},403);
  if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers.get("Content-Type")||""))return json({error:"Unsupported content type"},415);
- const raw=await req.text();if(raw.length>4096)return json({error:"Request too large"},413);
+ const raw=await req.text();if(raw.length>24576)return json({error:"Request too large"},413);
  const f=new URLSearchParams(raw),action=f.get("action");
  if(action==="login"){
  const challenge=(req.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-japz_login=([a-f0-9]{64})(?:;|$)/)?.[1];
@@ -84,6 +86,7 @@ async function master(env,req,url){
  }
  const s=await session(env,req);if(!s||f.get("csrf")!==await csrf(s.token))return json({error:"Authentication required"},403);
  if(s.staff)return staff.mutate(env,s,f);
+ const emailHandled=await email.mutate(env,s,f,req);if(emailHandled)return emailHandled;
  const staffHandled=await staff.ownerAction(env,s,f);if(staffHandled)return staffHandled;
  if(action==="logout"){await db(env,"DELETE FROM tokens WHERE hash=?",s.digest).run();return redirect("",0);}
  if(action==="customer_provision"){
