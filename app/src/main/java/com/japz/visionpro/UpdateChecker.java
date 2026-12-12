@@ -13,19 +13,20 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
 final class UpdateChecker {
+    static void toast(android.app.Activity a,String message){android.widget.Toast.makeText(a,message,android.widget.Toast.LENGTH_LONG).show();}
     static final String REPO="japztechnology/-JAPZ-Vision-Pro";
     static final String PREF="japz_updates_v5";
     static final String ASSET="JAPZ-Vision-Pro-Android.apk";
     static boolean running=false;
     static int[] version(String s){if(!s.matches("[vV]?[0-9]{1,6}(\\.[0-9]{1,6}){0,2}"))return null;String[] p=s.replaceFirst("^[vV]","").split("\\.");int[] a=new int[3];for(int i=0;i<p.length;i++)a[i]=Integer.parseInt(p[i]);return a;}
-    static String installed(MainActivity a){try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception e){return "9.0";}}
+    static String installed(android.app.Activity a){try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception e){return "9.0";}}
     static boolean newer(int[] a,int[] b){if(a==null||b==null)return false;for(int i=0;i<3;i++){if(a[i]!=b[i])return a[i]>b[i];}return false;}
-    static void settings(MainActivity a){SharedPreferences p=a.getSharedPreferences(PREF,0);boolean enabled=p.getBoolean("auto",true);new AlertDialog.Builder(a).setTitle("Application updates").setMessage("Installed version: "+installed(a)+"\nSource: official JAPZ GitHub releases\nAutomatic check: "+(enabled?"On":"Off")+"\nAndroid requires installation confirmation.").setNeutralButton(enabled?"Disable auto":"Enable auto",(x,y)->{p.edit().putBoolean("auto",!enabled).apply();a.toast(!enabled?"Automatic checks enabled":"Automatic checks disabled");}).setNegativeButton("Close",null).setPositiveButton("Check now",(x,y)->check(a,true)).show();}
-    static void check(MainActivity a,boolean manual){
+    static void settings(android.app.Activity a){SharedPreferences p=a.getSharedPreferences(PREF,0);boolean enabled=p.getBoolean("auto",true);new AlertDialog.Builder(a).setTitle("Application updates").setMessage("Installed version: "+installed(a)+"\nSource: official JAPZ GitHub releases\nAutomatic check: "+(enabled?"On":"Off")+"\nAndroid requires installation confirmation.").setNeutralButton(enabled?"Disable auto":"Enable auto",(x,y)->{p.edit().putBoolean("auto",!enabled).apply();toast(a,!enabled?"Automatic checks enabled":"Automatic checks disabled");}).setNegativeButton("Close",null).setPositiveButton("Check now",(x,y)->check(a,true)).show();}
+    static void check(android.app.Activity a,boolean manual){
         SharedPreferences prefs=a.getSharedPreferences(PREF,0);
         long now=System.currentTimeMillis(), last=prefs.getLong("last_ok",0L);
         if(running||(!manual&&(!prefs.getBoolean("auto",true)||(now>=last&&now-last<86400000L))))return;
-        running=true;if(manual)a.toast("Checking official releases…");
+        running=true;if(manual)toast(a,"Checking official releases…");
         new Thread(()->{try{
             HttpURLConnection c=(HttpURLConnection)new URL("https://api.github.com/repos/"+REPO+"/releases/latest").openConnection();
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","JAPZ-Vision-Pro");
@@ -36,14 +37,14 @@ final class UpdateChecker {
             boolean found=false;JSONArray assets=j.getJSONArray("assets");for(int i=0;i<assets.length();i++){JSONObject asset=assets.getJSONObject(i);if(ASSET.equals(asset.optString("name"))&&expected.equals(asset.optString("browser_download_url"))){found=true;break;}}
             final boolean available=found&&newer(v,version(current));
             prefs.edit().putLong("last_ok",System.currentTimeMillis()).apply();
-            a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;if(available){new AlertDialog.Builder(a).setTitle("JAPZ update available").setMessage("Installed: "+current+"\nAvailable: "+tag+"\n\nDownload and verify the APK inside JAPZ Vision Pro, then confirm the Android update. Saved cameras remain when the signing key matches.").setNegativeButton("Later",null).setPositiveButton("Update now",(x,y)->{download(a,expected,tag);}).show();}else if(manual)a.toast(newer(v,version(current))?"New version exists but APK is not available.":"You are using the latest version ("+current+").");});
-        }catch(Exception e){if(manual)a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())a.toast("Cannot check stable releases. Check internet or try again later.");});}finally{a.runOnUiThread(()->running=false);}}).start();
+            a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;if(available){new AlertDialog.Builder(a).setTitle("JAPZ update available").setMessage("Installed: "+current+"\nAvailable: "+tag+"\n\nDownload and verify the APK inside JAPZ Vision Pro, then confirm the Android update. Saved cameras remain when the signing key matches.").setNegativeButton("Later",null).setPositiveButton("Update now",(x,y)->{download(a,expected,tag);}).show();}else if(manual)toast(a,newer(v,version(current))?"New version exists but APK is not available.":"You are using the latest version ("+current+").");});
+        }catch(Exception e){if(manual)a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())toast(a,"Cannot check stable releases. Check internet or try again later.");});}finally{a.runOnUiThread(()->running=false);}}).start();
     }
     static boolean allowedAsset(URL url){
         String host=url.getHost();
         return "https".equals(url.getProtocol())&&("github.com".equals(host)||"release-assets.githubusercontent.com".equals(host)||"objects.githubusercontent.com".equals(host));
     }
-    static java.io.File retrieve(MainActivity a,String address,String tag) throws Exception {
+    static java.io.File retrieve(android.app.Activity a,String address,String tag) throws Exception {
         java.io.File dir=new java.io.File(a.getCacheDir(),"updates");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new java.io.IOException("Cannot create update folder.");
         java.io.File temp=new java.io.File(dir,"pending.apk"),target=new java.io.File(dir,"JAPZ-"+tag+".apk");
@@ -74,17 +75,12 @@ final class UpdateChecker {
             return target;
         }finally{if(c!=null)c.disconnect();if(temp.exists())temp.delete();}
     }
-    static void download(MainActivity a,String address,String tag){
+    static void download(android.app.Activity a,String address,String tag){
         if(!a.getPackageManager().canRequestPackageInstalls()){
-            new AlertDialog.Builder(a).setTitle("Allow JAPZ updates").setMessage("Android requires permission to install updates from JAPZ Vision Pro. Enable Allow from this source, return to the app, and use Settings > Check for update again.").setNegativeButton("Cancel",null).setPositiveButton("Open settings",(x,y)->{try{a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())));}catch(Exception e){a.toast("Open Android settings to allow this source.");}}).show();
+            new AlertDialog.Builder(a).setTitle("Allow JAPZ updates").setMessage("Android requires permission to install updates from JAPZ Vision Pro. Enable Allow from this source, return to the app, and use Settings > Check for update again.").setNegativeButton("Cancel",null).setPositiveButton("Open settings",(x,y)->{try{a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())));}catch(Exception e){toast(a,"Open Android settings to allow this source.");}}).show();
             return;
         }
-        a.work("Downloading and verifying signed APK…",()->retrieve(a,address,tag),file->{
-            try{
-                Uri uri=androidx.core.content.FileProvider.getUriForFile(a,a.getPackageName()+".updates",file);
-                Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                a.startActivity(install);
-            }catch(Exception e){a.toast("Cannot open Android installer. Use the official Releases page.");}
-        });
+        android.app.ProgressDialog progress=new android.app.ProgressDialog(a);progress.setMessage("Downloading and verifying signed APK…");progress.setCancelable(false);progress.show();
+        new Thread(()->{try{java.io.File file=retrieve(a,address,tag);a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;progress.dismiss();try{Uri uri=androidx.core.content.FileProvider.getUriForFile(a,a.getPackageName()+".updates",file);Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);a.startActivity(install);}catch(Exception e){toast(a,"Cannot open Android installer. Use the official Releases page.");}});}catch(Exception e){a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;progress.dismiss();toast(a,"Update download or signature verification failed.");});}}).start();
     }
 }
