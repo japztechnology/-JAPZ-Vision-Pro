@@ -82,7 +82,7 @@ async function master(env,req,url){
  const f=new URLSearchParams(raw),action=f.get("action");
  if(action==="login"){
  const challenge=loginChallenge(req);
- if(!challenge||f.get("login_csrf")!==challenge)return login("Login page expired or cookies unavailable. Refresh the login page, enable cookies, and sign in again.",403,env.LOCAL_WORKSPACE==="1");
+ if(!challenge||f.get("login_csrf")!==challenge)return login("Session expired or cookies unavailable. Refresh the login page, enable cookies, and sign in again.",403,env.LOCAL_WORKSPACE==="1");
  return signIn(env,req,f);
  }
  const s=await session(env,req);if(!s||f.get("csrf")!==await csrf(s.token))return json({error:"Authentication required"},403);
