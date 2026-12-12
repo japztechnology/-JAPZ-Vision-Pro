@@ -36,11 +36,12 @@ final class BiometricAccess {
   KeyGenerator k=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");k.init(b.build());return k.generateKey();
  }
  private static void prompt(Activity a,Cipher cipher,String title,java.util.function.Consumer<Cipher> success,Result r){
-  BiometricPrompt.Builder b=new BiometricPrompt.Builder(a).setTitle(title).setSubtitle("JAPZ Vision Pro · Secure device authentication").setNegativeButton("Use password / cancel",a.getMainExecutor(),(d,n)->{});
+  java.util.concurrent.atomic.AtomicBoolean completed=new java.util.concurrent.atomic.AtomicBoolean(false);
+  BiometricPrompt.Builder b=new BiometricPrompt.Builder(a).setTitle(title).setSubtitle("JAPZ Vision Pro · Secure device authentication").setNegativeButton("Use password / cancel",a.getMainExecutor(),(d,n)->{if(completed.compareAndSet(false,true)&&!a.isFinishing()&&!a.isDestroyed())r.done(null,"Use your password to sign in.");});
   if(Build.VERSION.SDK_INT>=30)b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG);
   b.build().authenticate(new BiometricPrompt.CryptoObject(cipher),new CancellationSignal(),a.getMainExecutor(),new BiometricPrompt.AuthenticationCallback(){
-   @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult x){if(a.isFinishing()||a.isDestroyed())return;try{Cipher c=x.getCryptoObject().getCipher();if(c==null)throw new IllegalStateException();success.accept(c);}catch(Exception e){r.done(null,"Biometric authentication could not be completed.");}}
-   @Override public void onAuthenticationError(int code,CharSequence message){if(!a.isFinishing()&&!a.isDestroyed())r.done(null,message.toString());}
+   @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult x){if(!completed.compareAndSet(false,true)||a.isFinishing()||a.isDestroyed())return;try{Cipher c=x.getCryptoObject().getCipher();if(c==null)throw new IllegalStateException();success.accept(c);}catch(Exception e){r.done(null,"Biometric authentication could not be completed.");}}
+   @Override public void onAuthenticationError(int code,CharSequence message){if(completed.compareAndSet(false,true)&&!a.isFinishing()&&!a.isDestroyed())r.done(null,message.toString());}
   });
  }
  static void enable(Activity a,CentralSession session,Result r){
