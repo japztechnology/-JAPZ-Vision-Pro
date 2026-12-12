@@ -17,7 +17,14 @@ assert.match(loginBody,/Open Local Workspace/);
 assert.match(loginBody,/http:\/\/localhost:8787\/index\.php\?page=master/);
 const loginCsrf=loginBody.match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
 function req(data,cookie,site=origin){return new Request(base,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Cookie:cookie,Origin:site},body:new URLSearchParams(data)})}
+assert.match(res.headers.get("Set-Cookie"),/Secure; HttpOnly; SameSite=Lax; Max-Age=1800/);
+const refresh=await worker.fetch(new Request(base,{headers:{Cookie:loginCookie}}),env);
+assert.match(await refresh.text(),new RegExp('name="login_csrf" value="'+loginCsrf+'"'));
+assert.equal((await worker.fetch(req({action:"login",email:env.MASTER_EMAIL,password:env.MASTER_PASSWORD,login_csrf:loginCsrf},""),env)).status,403);
+assert.equal((await worker.fetch(req({action:"login",email:env.MASTER_EMAIL,password:env.MASTER_PASSWORD,login_csrf:"0".repeat(64)},loginCookie),env)).status,403);
+assert.equal((await worker.fetch(req({action:"login",email:env.MASTER_EMAIL,password:env.MASTER_PASSWORD,login_csrf:loginCsrf},loginCookie,"https://other.invalid"),env)).status,403);
 res=await worker.fetch(req({action:"login",email:env.MASTER_EMAIL,password:env.MASTER_PASSWORD,login_csrf:loginCsrf},loginCookie),env);
+assert.match(res.headers.get("Set-Cookie"),/Secure; HttpOnly; SameSite=Lax/);
 assert.equal(res.status,303);
 const cookie=res.headers.get("Set-Cookie").split(";")[0];
 async function view(tab){const r=await worker.fetch(new Request(base+"&tab="+tab,{headers:{Cookie:cookie}}),env);assert.equal(r.status,200,tab);return r.text()}
