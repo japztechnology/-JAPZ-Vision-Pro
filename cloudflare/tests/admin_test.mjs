@@ -285,6 +285,45 @@ try{
  assert.equal((await migrationApi("register",{email:"short-new@example.invalid",name:"New",password:"oldPass8"})).status,400);
 }finally{globalThis.fetch=previousFetch;}
 console.log("Legacy credential activation, email verification, same-password login and existing-account protection passed");
+const otpEnv={...customerEnv,RESEND_API_KEY:"mock-key",MAIL_FROM:"sender@example.invalid"};
+let otpMail=null;
+globalThis.fetch=async(url,opts)=>{assert.equal(url,"https://api.resend.com/emails");otpMail=JSON.parse(opts.body);return new Response("{}",{status:200});};
+try{
+ const otpApi=(action,data,token)=>worker.fetch(new Request(origin+"/api.php?action="+action,{method:"POST",headers:{"Content-Type":"application/json","CF-Connecting-IP":"192.0.2.202",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify(data)}),otpEnv);
+ const old=await otpApi("login",{email:direct.email,password:direct.password});assert.equal(old.status,200);const oldToken=(await old.json()).token;
+ assert.equal((await otpApi("reset-otp-request",{email:direct.email})).status,200);
+ assert.equal(otpMail.to[0],direct.email);
+ const code=otpMail.text.match(/Security code: ([0-9]{6})/)[1];
+ assert.match(otpMail.html,new RegExp(code));
+ assert.doesNotMatch(otpMail.subject,new RegExp(code));
+ const stored=sqlite.prepare("SELECT hash,expires FROM tokens WHERE user_id=? AND purpose='reset-otp'").get(createdDirect.id);
+ assert.match(stored.hash,/^[a-f0-9]{64}$/);
+ assert.ok(stored.expires>Math.floor(Date.now()/1000));
+ const reset={email:direct.email,code,password:"updated-test-password-2026",password_confirm:"updated-test-password-2026"};
+ assert.equal((await otpApi("reset-otp-confirm",{...reset,code:code==="000000"?"000001":"000000"})).status,400);
+ assert.equal((await otpApi("reset-otp-confirm",reset)).status,200);
+ assert.equal((await otpApi("reset-otp-confirm",reset)).status,400);
+ assert.equal((await otpApi("me",{},oldToken)).status,401);
+ assert.equal((await otpApi("login",{email:direct.email,password:direct.password})).status,403);
+ assert.equal((await otpApi("login",{email:direct.email,password:reset.password})).status,200);
+ assert.match(await view("email&template=reset_otp"),/123456/);
+ const recover=await worker.fetch(new Request(base+"&recover=1"),otpEnv),recoverBody=await recover.text();
+ assert.match(recoverBody,/Send OTP/);
+ const recoverCookie=recover.headers.get("Set-Cookie").split(";")[0],challenge=recoverBody.match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
+ const staffOtp=(data,c=recoverCookie,csrf=challenge)=>worker.fetch(new Request(base,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Cookie:c,Origin:origin,"CF-Connecting-IP":"192.0.2.203"},body:new URLSearchParams({...data,login_csrf:csrf})}),otpEnv);
+ otpMail=null;
+ const ownerRequest=await staffOtp({action:"staff_otp_request",email:env.MASTER_EMAIL});assert.equal(ownerRequest.status,200);assert.equal(otpMail,null);
+ const staffRequest=await staffOtp({action:"staff_otp_request",email:chosenStaff.email});assert.equal(staffRequest.status,200);
+ const staffCode=otpMail.text.match(/Security code: ([0-9]{6})/)[1];
+ const staffForm=await staffRequest.text(),staffChallenge=staffForm.match(/name="login_csrf" value="([a-f0-9]{64})"/)[1],recoveryCookie=staffRequest.headers.get("Set-Cookie").split(";")[0];
+ const staffReset=await staffOtp({action:"staff_otp_confirm",email:chosenStaff.email,code:staffCode,password:"otp-staff-password-2026",password_confirm:"otp-staff-password-2026"},recoveryCookie,staffChallenge);
+ assert.equal(staffReset.status,200);assert.match(await staffReset.text(),/Password changed/);
+ const checkForm=await worker.fetch(new Request(base),otpEnv),checkBody=await checkForm.text();
+ const checkCookie=checkForm.headers.get("Set-Cookie").split(";")[0],checkChallenge=checkBody.match(/name="login_csrf" value="([a-f0-9]{64})"/)[1];
+ assert.equal((await staffOtp({action:"login",email:chosenStaff.email,password:"otp-staff-password-2026"},checkCookie,checkChallenge)).status,303);
+}finally{globalThis.fetch=previousFetch;}
+console.log("Customer and delegated console OTP recovery, templates, single-use codes and session revocation passed");
+
 
 const smtpEnv={...env,SMTP_PASSWORD:"test-only-smtp-secret"};
 let smtpSave=await worker.fetch(req({action:"mail_smtp",mode:"smtp",host:"smtp.gmail.com",port:"465",username:"sender@example.invalid",from:"sender@example.invalid",csrf},cookie),smtpEnv);
