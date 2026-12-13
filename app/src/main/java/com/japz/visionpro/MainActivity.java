@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
     private Bitmap pendingSnapshot;
     private static final int SAVE_IMAGE=41;
     static class Device {
-        String name,url,sub="",onvif="",profile="",group="",id=java.util.UUID.randomUUID().toString(); boolean favorite=false;
+        String name,url,sub="",onvif="",profile="",group="",recorder="",id=java.util.UUID.randomUUID().toString(); boolean favorite=false;
         Device(String n,String u){name=n;url=u;}
     }
     @Override public void onCreate(Bundle b){
@@ -104,7 +104,7 @@ public class MainActivity extends Activity {
         onlineMode=true;central=CentralSession.current;if(central==null){startActivity(new Intent(this,CentralActivity.class).putExtra("locked",BiometricAccess.enabled(this)).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK|Intent.FLAG_ACTIVITY_NEW_TASK));finish();return;}
         if(localProfile().getBoolean("awake",true))getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         vault=new Vault(this);
-        try { JSONArray a=new JSONArray(vault.load()); for(int i=0;i<a.length();i++){JSONObject o=a.getJSONObject(i); Device d=new Device(o.getString("name"),o.getString("url"));d.sub=o.optString("sub");d.onvif=o.optString("onvif");d.profile=o.optString("profile");d.group=o.optString("group");d.favorite=o.optBoolean("favorite");d.id=o.optString("id",java.util.UUID.nameUUIDFromBytes(d.url.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());devices.add(d);} }
+        try { JSONArray a=new JSONArray(vault.load()); for(int i=0;i<a.length();i++){JSONObject o=a.getJSONObject(i); Device d=new Device(o.getString("name"),o.getString("url"));d.sub=o.optString("sub");d.onvif=o.optString("onvif");d.profile=o.optString("profile");d.group=o.optString("group");d.recorder=o.optString("recorder");d.favorite=o.optBoolean("favorite");d.id=o.optString("id",java.util.UUID.nameUUIDFromBytes(d.url.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());devices.add(d);} }
         catch(Exception e){storageOK=false;toast("Saved device storage could not be opened. No data was overwritten.");}
         accounts=new Accounts(this);
         lowBandwidth=localProfile().getBoolean("low_bandwidth",true);
@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
     private boolean save(){
         if(!masterOnly())return false;
         if(!storageOK){toast("Secure storage unavailable. Reinstall only if you accept losing saved devices."); return false;}
-        try{JSONArray a=new JSONArray();for(Device d:devices){JSONObject o=new JSONObject();o.put("name",d.name);o.put("url",d.url);o.put("sub",d.sub);o.put("onvif",d.onvif);o.put("profile",d.profile);o.put("group",d.group);o.put("favorite",d.favorite);o.put("id",d.id);a.put(o);}vault.save(a.toString());return true;}
+        try{JSONArray a=new JSONArray();for(Device d:devices){JSONObject o=new JSONObject();o.put("name",d.name);o.put("url",d.url);o.put("sub",d.sub);o.put("onvif",d.onvif);o.put("profile",d.profile);o.put("group",d.group);o.put("recorder",d.recorder);o.put("favorite",d.favorite);o.put("id",d.id);a.put(o);}vault.save(a.toString());return true;}
         catch(Exception e){toast("Could not save device securely.");return false;}
     }
     int dp(float x){return (int)(x*getResources().getDisplayMetrics().density+0.5f);}
@@ -488,8 +488,65 @@ public class MainActivity extends Activity {
         menuLine(list,"Check for updates","Official JAPZ releases",()->UpdateChecker.check(this,true));menuLine(list,"Help center","Searchable support topics",this::showHelp);
         menuLine(list,"About JAPZ Vision Pro","V11.9 • Android online and local testing edition",()->new AlertDialog.Builder(this).setTitle("JAPZ Vision Pro").setMessage("Version 12.3 — online account CCTV client. Camera compatibility depends on the recorder, firmware and codec.").setPositiveButton("OK",null).show());navigation("Account");}
     void openAlbum(){if(!allowed("snapshot"))return;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");try{startActivityForResult(intent,72);}catch(Exception e){toast("No image picker available.");}}
-    String recorderKey(Device d){return d.onvif.isEmpty()?"":d.onvif;}
-    void renderRecorders(){java.util.LinkedHashMap<String,ArrayList<Device>> groups=new java.util.LinkedHashMap<>();for(Device d:devices)if(canView(d)&&!recorderKey(d).isEmpty())groups.computeIfAbsent(recorderKey(d),k->new ArrayList<>()).add(d);int shown=0;for(java.util.Map.Entry<String,ArrayList<Device>> entry:groups.entrySet()){String key=entry.getKey();ArrayList<Device> channels=entry.getValue();Device first=channels.get(0);String label=first.group.isEmpty()?(master()?"ONVIF device • "+Uri.parse(key).getHost():"ONVIF device"):first.group;if(!search.isEmpty()&&!(label+" "+first.name).toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;shown++;menuLine(deviceList,"▤  "+label,channels.size()+" imported stream profiles",()->{recorderFilter=key;homeTab="Cameras";groupFilter="";favoritesOnly=false;search="";showHome();});}deviceCount.setText("STORAGE / ONVIF DEVICES  •  "+shown);if(shown==0){if(master())menuLine(deviceList,"No imported recorders","Add DVR / NVR using ONVIF",this::addMenu);else deviceList.addView(txt("No shared recorder channels.",14,MUTED));}}
+    String recorderKey(Device d){
+        if(!d.recorder.isEmpty())return d.recorder;
+        if(!d.onvif.isEmpty())return d.onvif;
+        // Migrate previously imported direct NVR channel groups without changing saved URLs.
+        Uri u=Uri.parse(d.url);String host=u.getHost();
+        if(host!=null&&d.group.endsWith(" ("+host+")"))return "rtsp://"+host+":"+(u.getPort()<0?554:u.getPort());
+        return "";
+    }
+    ArrayList<Integer> recorderIndices(String key){
+        ArrayList<Integer> list=new ArrayList<>();
+        for(int i:visibleIndices())if(!key.isEmpty()&&key.equals(recorderKey(devices.get(i))))list.add(i);
+        return list;
+    }
+    void renderRecorders(){
+        java.util.LinkedHashMap<String,ArrayList<Device>> groups=new java.util.LinkedHashMap<>();
+        for(Device d:devices)if(canView(d)&&!recorderKey(d).isEmpty())groups.computeIfAbsent(recorderKey(d),k->new ArrayList<>()).add(d);
+        int shown=0;for(java.util.Map.Entry<String,ArrayList<Device>> entry:groups.entrySet()){
+            String key=entry.getKey();ArrayList<Device> channels=entry.getValue();Device first=channels.get(0);
+            String label=first.group.isEmpty()?"Recorder":first.group;
+            if(!search.isEmpty()&&!(label+" "+first.name).toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;
+            shown++;menuLine(deviceList,"▤  "+label,channels.size()+" saved camera channels",()->showRecorder(key));
+        }
+        deviceCount.setText("STORAGE DEVICES  •  "+shown);
+        if(shown==0){if(master())menuLine(deviceList,"No imported recorders","Add an NVR by IP, QR or discovery",this::addMenu);else deviceList.addView(txt("No shared recorder channels.",14,MUTED));}
+    }
+    void showRecorder(String key){
+        if(!signedIn()){showLogin();return;}
+        ArrayList<Integer> indices=recorderIndices(key);if(indices.isEmpty()){recorderFilter="";showHome();return;}
+        recorderFilter=key;page="Recorder";live=false;full=false;replayUrl=null;reset();dashboardBackground();
+        Device first=devices.get(indices.get(0));
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);Button back=button("‹",()->{recorderFilter="";homeTab="Storage devices";showHome();});header.addView(back,lp(dp(42),dp(44)));
+        TextView title=bold(first.group.isEmpty()?"Recorder":first.group,18,WHITE);title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        if(master())header.addView(button("⚙",()->recorderSettings(key)),lp(dp(42),dp(44)));root.addView(header);gap(root,12);
+        ScrollView scroll=new ScrollView(this);LinearLayout body=vertical();scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout status=vertical();status.setGravity(Gravity.CENTER);status.setPadding(dp(12),dp(18),dp(12),dp(18));status.setBackground(premium(false));status.addView(brandIcon(76));gap(status,10);
+        TextView headline=bold("Recorder added",21,WHITE);headline.setGravity(Gravity.CENTER);status.addView(headline);
+        TextView current=txt("Checking video service…",13,MUTED);current.setGravity(Gravity.CENTER);status.addView(current);gap(status,6);
+        TextView tally=txt(indices.size()+" saved channels",13,GOLD);status.addView(tally);body.addView(status);gap(body,16);
+        body.addView(bold("Connected Cameras",17,GOLD));gap(body,10);
+        boolean hide=localProfile().getBoolean("recorder_favorites_only",false);
+        for(int index:indices){Device d=devices.get(index);if(hide&&!d.favorite)continue;
+            LinearLayout card=horizontal();card.setGravity(Gravity.CENTER_VERTICAL);card.setPadding(dp(12),dp(12),dp(12),dp(12));card.setBackground(premium(false));
+            TextView icon=bold("◉",28,GOLD);card.addView(icon,lp(dp(46),dp(48)));
+            LinearLayout words=vertical();words.addView(bold(d.name,17,WHITE));words.addView(txt(stateText(d),12,MUTED));card.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+            card.setOnClickListener(v->{selected=index;count=1;showLive();});
+            if(master()){Button more=button("⋮",()->new AlertDialog.Builder(this).setTitle(d.name).setItems(new String[]{"Live view","Edit camera","Toggle favorite"},(a,b)->{if(!canView(d))return;if(b==0){selected=index;count=1;showLive();}else if(b==1)editDevice(index);else{boolean old=d.favorite;d.favorite=!old;if(!save())d.favorite=old;showRecorder(key);}}).setNegativeButton("Close",null).show());card.addView(more,lp(dp(42),dp(44)));}
+            body.addView(card);gap(body,8);
+        }
+        if(hide)body.addView(txt("Showing favorite cameras only. Use Show all to restore the full list.",12,MUTED));
+        LinearLayout footer=horizontal();rowButton(footer,hide?"Show all":"Favorites only",()->{localProfile().edit().putBoolean("recorder_favorites_only",!hide).apply();showRecorder(key);});rowButton(footer,"View All",()->{selected=indices.get(0);count=indices.size()==1?1:indices.size()<=4?4:indices.size()<=9?9:16;showLive();});root.addView(footer);
+        // A reachable service is not proof of successful authentication or live video.
+        final Uri uri=Uri.parse(first.url);final int port=uri.getPort()<0?554:uri.getPort();
+        new Thread(()->{boolean reachable=false;try(java.net.Socket sock=new java.net.Socket()){sock.connect(new java.net.InetSocketAddress(uri.getHost(),port),3000);reachable=true;}catch(Exception ignored){}final boolean ok=reachable;
+            runOnUiThread(()->{if(!signedIn()||isFinishing()||!page.equals("Recorder")||!recorderFilter.equals(key)||!current.isAttachedToWindow())return;current.setText(ok?"Video service reachable • select a camera":"Video service unreachable • check LAN or VPN");current.setTextColor(ok?0xff72d99b:GOLD);});}).start();
+    }
+    void recorderSettings(String key){
+        if(!masterOnly())return;
+        new AlertDialog.Builder(this).setTitle("Recorder settings").setItems(new String[]{"Add more channels","Test connection","Remote viewing setup"},(a,b)->{ArrayList<Integer> list=recorderIndices(key);if(list.isEmpty())return;Device d=devices.get(list.get(0));if(b==0){if(!d.onvif.isEmpty())onvifLogin(d.onvif);else directRecorder(Uri.parse(d.url).getHost(),d.group,list.size());}else if(b==1)networkTools();else remoteAccessHelp();}).setNegativeButton("Close",null).show();
+    }
     void groupPicker(){java.util.TreeSet<String> groups=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(Device d:devices)if(canView(d)&&!d.group.isEmpty())groups.add(d.group);if(master())groups.addAll(spaces());java.util.ArrayList<String> names=new java.util.ArrayList<>();names.add("All groups");names.addAll(groups);new AlertDialog.Builder(this).setTitle("Camera groups").setItems(names.toArray(new String[0]),(a,b)->{groupFilter=b==0?"":names.get(b);recorderFilter="";homeTab="Cameras";showHome();}).setNegativeButton("Close",null).show();}
     void settingsMenu(){showSettings();}
     void playbackMenu(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Recording center").setItems(new String[]{"Browse ONVIF recordings","Open recorder playback URL"},(a,b)->{if(b==0)onvifLogin("http://192.168.1.10/onvif/device_service");else manualReplay();}).setNegativeButton("Close",null).show();}
@@ -526,16 +583,41 @@ public class MainActivity extends Activity {
             if(n.isEmpty()||!"rtsp".equalsIgnoreCase(u.getScheme())||u.getHost()==null||u.getHost().isEmpty()||u.getUserInfo()!=null||u.getFragment()!=null||u.getPort()>65535||u.getPort()==0||raw.matches(".*\\s.*")||(!pw.isEmpty()&&un.isEmpty())||un.contains(":")){toast("Enter a name, a valid RTSP URL without credentials, and username if using a password.");return;}
             if(!un.isEmpty()){u=u.buildUpon().encodedAuthority(Uri.encode(un)+":"+Uri.encode(pw)+"@"+u.getEncodedAuthority()).build();}
             String subRaw=sub.getText().toString().trim();Uri su=Uri.parse(subRaw);if(!subRaw.isEmpty()&&(!validRtsp(su)||su.getUserInfo()!=null||!u.getHost().equalsIgnoreCase(su.getHost()))){toast("Substream must be an RTSP URL on the same camera, without credentials.");return;}
-            Device d=new Device(n,u.toString());d.group=group.getText().toString().trim();d.favorite=old.favorite;d.sub=subRaw;if(index>=0&&old.url.equals(d.url)){d.id=old.id;d.onvif=old.onvif;d.profile=old.profile;}if(index<0)devices.add(d);else devices.set(index,d);if(save()){dialog.dismiss();showHome();}else{if(index<0)devices.remove(devices.size()-1);else devices.set(index,old);}
+            Device d=new Device(n,u.toString());d.group=group.getText().toString().trim();d.favorite=old.favorite;d.sub=subRaw;if(index>=0&&old.url.equals(d.url)){d.id=old.id;d.onvif=old.onvif;d.profile=old.profile;d.recorder=old.recorder;}if(index<0)devices.add(d);else devices.set(index,d);if(save()){dialog.dismiss();showHome();}else{if(index<0)devices.remove(devices.size()-1);else devices.set(index,old);}
         });
     }
-    void showLive(){if(!signedIn()){showLogin();return;}ArrayList<Integer> accessible=visibleIndices();if(accessible.isEmpty()){showHome();toast("No accessible cameras.");return;}if(!accessible.contains(selected))selected=accessible.get(0);int start=accessible.indexOf(selected);live=true;reset();
+    void showLive(){if(!signedIn()){showLogin();return;}ArrayList<Integer> accessible=recorderFilter.isEmpty()?visibleIndices():recorderIndices(recorderFilter);if(accessible.isEmpty()){showHome();toast("No accessible cameras.");return;}if(!accessible.contains(selected))selected=accessible.get(0);int start=accessible.indexOf(selected);if(count==1&&!full){showCameraDetail(selected);return;}live=true;reset();
         if(!full){heading("LIVE MONITOR","JAPZ VISION PRO  /  RTSP");}
-        LinearLayout nav=horizontal();rowButton(nav,full?"Exit full":"Devices",()->{if(full){full=false;showLive();}else showHome();});rowButton(nav,count+"-view",this::gridPicker);rowButton(nav,mute?"Sound on":"Mute",()->{mute=!mute;for(int i=0;i<players.size();i++)players.get(i).setVolume(!mute&&i==0?1f:0f);((Button)nav.getChildAt(2)).setText(mute?"Sound on":"Mute");});if(!full)rowButton(nav,"Full screen",()->{full=true;showLive();});root.addView(nav);gap(root,5);
+        LinearLayout nav=horizontal();rowButton(nav,full?"Exit full":"Devices",()->{if(full){full=false;showLive();}else if(!recorderFilter.isEmpty())showRecorder(recorderFilter);else showHome();});rowButton(nav,count+"-view",this::gridPicker);rowButton(nav,mute?"Sound on":"Mute",()->{mute=!mute;for(int i=0;i<players.size();i++)players.get(i).setVolume(!mute&&i==0?1f:0f);((Button)nav.getChildAt(2)).setText(mute?"Sound on":"Mute");});if(!full)rowButton(nav,"Full screen",()->{full=true;showLive();});root.addView(nav);gap(root,5);
         int rows=(int)Math.sqrt(count),cols=rows;LinearLayout grid=vertical();root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         for(int r=0;r<rows;r++){LinearLayout line=horizontal();grid.addView(line,new LinearLayout.LayoutParams(-1,0,1));for(int c=0;c<cols;c++){int pos=start+r*cols+c;int i=pos<accessible.size()?accessible.get(pos):-1;LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-1,1);p.setMargins(dp(2),dp(2),dp(2),dp(2));line.addView(i>=0?tile(i):emptyTile(),p);}}
         if(!full){LinearLayout quality=horizontal();rowButton(quality,lowBandwidth?"Quality: Auto / low":"Quality: Main",()->{lowBandwidth=!lowBandwidth;showLive();});if(count==1&&allowed("ptz"))rowButton(quality,"PTZ",()->ptzDialog(devices.get(selected)));root.addView(quality);LinearLayout bottom=horizontal();rowButton(bottom,"Previous",()->{selected=accessible.get(Math.max(0,start-count));showLive();});rowButton(bottom,"Reconnect",this::showLive);rowButton(bottom,"Next",()->{if(start+count<accessible.size()){selected=accessible.get(start+count);showLive();}});root.addView(bottom);root.addView(txt("Channels "+(start+1)+"–"+Math.min(start+count,accessible.size())+" of "+accessible.size()+"  •  Audio: first channel only",11,MUTED));}
     }
+    void showCameraDetail(int index){
+        if(index<0||index>=devices.size()||!canView(devices.get(index))){showHome();return;}
+        Device d=devices.get(index);selected=index;count=1;live=true;page="Camera";replayUrl=null;reset();dashboardBackground();
+        LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);top.addView(button("‹",this::returnFromCamera),lp(dp(42),dp(44)));TextView title=bold(d.name,18,WHITE);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        if(master())top.addView(button("⚙",()->editDevice(index)),lp(dp(42),dp(44)));root.addView(top);gap(root,5);
+        ScrollView scroll=new ScrollView(this);LinearLayout content=vertical();scroll.addView(content);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        android.widget.FrameLayout video=new android.widget.FrameLayout(this);video.setBackgroundColor(Color.BLACK);int videoHeight=Math.min(dp(310),Math.max(dp(170),(getResources().getDisplayMetrics().widthPixels-dp(32))*9/16));
+        PlayerView pv=new PlayerView(this);pv.setUseController(false);pv.setKeepScreenOn(true);video.addView(pv,new android.widget.FrameLayout.LayoutParams(-1,-1));content.addView(video,lp(-1,videoHeight));
+        TextView status=txt("Connecting…",12,GOLD);status.setPadding(dp(8),dp(6),dp(8),dp(6));status.setBackgroundColor(0x99000000);android.widget.FrameLayout.LayoutParams st=new android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.TOP);video.addView(status,st);
+        ExoPlayer player=new ExoPlayer.Builder(this).build();players.add(player);pv.setPlayer(player);player.setVolume(mute?0f:1f);
+        LinearLayout transport=horizontal();rowButton(transport,"Pause / play",()->{if(players.contains(player)){if(player.isPlaying())player.pause();else player.play();}});rowButton(transport,mute?"Sound on":"Mute",()->{if(players.contains(player)){mute=!mute;player.setVolume(mute?0f:1f);((Button)transport.getChildAt(1)).setText(mute?"Sound on":"Mute");}});rowButton(transport,"Full screen",()->{full=true;showLive();});content.addView(transport);gap(content,8);
+        LinearLayout tools=horizontal();rowButton(tools,lowBandwidth?"Substream":"Main stream",()->{lowBandwidth=!lowBandwidth;showLive();});if(allowed("snapshot"))rowButton(tools,"Snapshot",()->{if(players.contains(player))snapshot(pv,player);});rowButton(tools,"Nearby devices",this::returnFromCamera);content.addView(tools);gap(content,12);
+        LinearLayout ptz=vertical();ptz.setPadding(dp(12),dp(14),dp(12),dp(14));ptz.setGravity(Gravity.CENTER);ptz.setBackground(premium(false));ptz.addView(bold("Camera controls",17,WHITE));gap(ptz,8);
+        boolean supported=!d.onvif.isEmpty()&&!d.profile.isEmpty()&&allowed("ptz");
+        Button control=button("↑   ←   PTZ   →   ↓",()->ptzDialog(d));control.setEnabled(supported);ptz.addView(control,lp(-1,dp(58)));TextView note=txt(supported?"Open pan, tilt and zoom controls":"PTZ requires a supported camera and permission",12,MUTED);note.setGravity(Gravity.CENTER);ptz.addView(note);content.addView(ptz);gap(content,10);
+        content.addView(button("Reconnect",this::showLive),lp(-1,dp(44)));
+        LinearLayout tabs=horizontal();rowButton(tabs,"Live Video",()->{});if(master())rowButton(tabs,"Playback",()->{if(!d.onvif.isEmpty())onvifLogin(d.onvif);else manualReplay();});rowButton(tabs,"Events",this::showEvents);root.addView(tabs);
+        player.addListener(new Player.Listener(){
+            public void onPlaybackStateChanged(int v){if(!players.contains(player))return;if(v==Player.STATE_BUFFERING)status.setText("Buffering…");else if(v==Player.STATE_ENDED)status.setText("Stream ended — reconnect");}
+            public void onRenderedFirstFrame(){if(players.contains(player)&&canView(d)){status.setText("● LIVE");status.setTextColor(0xff72d99b);state(d,"Last stream: live");}}
+            public void onPlayerError(PlaybackException e){if(players.contains(player)){status.setText(rtspDiagnostic(e));state(d,"Last stream: error");}}
+        });
+        try{player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(streamFor(d))));player.prepare();player.play();}catch(Exception e){status.setText("Invalid or unsupported video stream");}
+    }
+    void returnFromCamera(){full=false;live=false;if(!recorderFilter.isEmpty())showRecorder(recorderFilter);else showHome();}
     LinearLayout emptyTile(){LinearLayout tile=vertical();tile.setGravity(Gravity.CENTER);tile.setBackground(bg(PANEL,0));tile.addView(txt("No channel",13,MUTED));return tile;}
     LinearLayout tile(int index){Device d=devices.get(index);if(!canView(d))return emptyTile();LinearLayout card=vertical();card.setBackground(bg(PANEL,0));TextView name=bold(d.name,14,WHITE);name.setSingleLine(true);name.setPadding(dp(4),dp(2),dp(4),dp(2));if(count>=9)name.setTextSize(10);card.addView(name);TextView status=txt("Connecting…",11,GOLD);status.setPadding(dp(7),0,dp(7),dp(4));if(count<=4)card.addView(status);
         PlayerView pv=new PlayerView(this);pv.setUseController(false);pv.setKeepScreenOn(true);card.addView(pv,new LinearLayout.LayoutParams(-1,0,1));
@@ -594,7 +676,7 @@ public class MainActivity extends Activity {
             for(int i=1;i<=n;i++){
                 String main=custom?channelPath(mainTemplate,i,false):hik?"/Streaming/channels/"+(i*100+1):"/cam/realmonitor?channel="+i+"&subtype=0";
                 String sub=custom?channelPath(subTemplate,i,true):hik?"/Streaming/channels/"+(i*100+2):"/cam/realmonitor?channel="+i+"&subtype=1";
-                Device row=new Device("Channel "+i,"rtsp://"+auth+main);row.sub=sub.isEmpty()?"":base+sub;row.group=group;rows.add(row);
+                Device row=new Device("Channel "+i,"rtsp://"+auth+main);row.sub=sub.isEmpty()?"":base+sub;row.group=group;row.recorder="rtsp://"+host+":"+p;rows.add(row);
             }
             pw.setText("");d.dismiss();
             work("Testing device server and RTSP video ports…",()->new boolean[]{Onvif.portReachable(host,sdk),Onvif.portReachable(host,p)},reachable->{
@@ -654,7 +736,7 @@ public class MainActivity extends Activity {
             }
             if(added==0){toast("No new channels selected.");return;}
             if(!save()){devices.clear();devices.addAll(original);return;}
-            showHome();toast(added+" channels saved. Unpreviewed channels still need verification.");
+            state(rows.get(verified),"Last stream: live");showRecorder(recorderKey(rows.get(verified)));toast(added+" channels saved. Unpreviewed channels still need verification.");
         }).show();
     }
     void checkNvrIp(){
@@ -735,7 +817,7 @@ public class MainActivity extends Activity {
         try{player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(url)));player.prepare();player.play();}
         catch(Exception e){state.setText("Unsupported stream address");}
     }
-    void chooseProfiles(Onvif c,java.util.List<Onvif.Entry> entries){if(!masterOnly())return;if(entries.isEmpty()){toast("No Media1 profiles returned.");return;}String[] names=new String[entries.size()];boolean[] checked=new boolean[entries.size()];for(int i=0;i<entries.size();i++)names[i]=entries.get(i).name+"  ("+entries.get(i).token+")";new AlertDialog.Builder(this).setTitle("Select channels / stream profiles").setMultiChoiceItems(names,checked,(a,b,value)->checked[b]=value).setNegativeButton("Cancel",null).setPositiveButton("Import",(a,b)->{java.util.ArrayList<Onvif.Entry> chosen=new java.util.ArrayList<>();for(int i=0;i<checked.length;i++)if(checked[i])chosen.add(entries.get(i));if(chosen.isEmpty()){toast("Select at least one profile.");return;}if(chosen.size()>16){toast("Import up to 16 profiles at a time.");return;}work("Retrieving selected stream addresses…",()->{java.util.ArrayList<Device> found=new java.util.ArrayList<>();for(Onvif.Entry e:chosen){try{Device d=new Device(e.name,c.stream(e));d.onvif=c.endpoint.toString();d.profile=e.token;d.group="Recorder "+c.endpoint.getHost();found.add(d);}catch(Exception ignored){}}return found;},found->{int before=devices.size();java.util.ArrayList<Device> original=new java.util.ArrayList<>(devices);for(Device d:found){boolean exists=false;for(int k=0;k<devices.size();k++){Device old=devices.get(k);if(old.url.equals(d.url)){exists=true;d.name=old.name;d.sub=old.sub;d.group=old.group;d.favorite=old.favorite;d.id=old.id;devices.set(k,d);break;}}if(!exists)devices.add(d);}int added=devices.size()-before;if(!save()){devices.clear();devices.addAll(original);return;}showHome();toast(added+" channels added; "+(chosen.size()-found.size())+" failed; "+(found.size()-added)+" already saved.");});}).show();}
+    void chooseProfiles(Onvif c,java.util.List<Onvif.Entry> entries){if(!masterOnly())return;if(entries.isEmpty()){toast("No Media1 profiles returned.");return;}String[] names=new String[entries.size()];boolean[] checked=new boolean[entries.size()];for(int i=0;i<entries.size();i++)names[i]=entries.get(i).name+"  ("+entries.get(i).token+")";new AlertDialog.Builder(this).setTitle("Select channels / stream profiles").setMultiChoiceItems(names,checked,(a,b,value)->checked[b]=value).setNegativeButton("Cancel",null).setPositiveButton("Import",(a,b)->{java.util.ArrayList<Onvif.Entry> chosen=new java.util.ArrayList<>();for(int i=0;i<checked.length;i++)if(checked[i])chosen.add(entries.get(i));if(chosen.isEmpty()){toast("Select at least one profile.");return;}if(chosen.size()>16){toast("Import up to 16 profiles at a time.");return;}work("Retrieving selected stream addresses…",()->{java.util.ArrayList<Device> found=new java.util.ArrayList<>();for(Onvif.Entry e:chosen){try{Device d=new Device(e.name,c.stream(e));d.onvif=c.endpoint.toString();d.profile=e.token;d.group="Recorder "+c.endpoint.getHost();found.add(d);}catch(Exception ignored){}}return found;},found->{int before=devices.size();java.util.ArrayList<Device> original=new java.util.ArrayList<>(devices);for(Device d:found){boolean exists=false;for(int k=0;k<devices.size();k++){Device old=devices.get(k);if(old.url.equals(d.url)){exists=true;d.name=old.name;d.sub=old.sub;d.group=old.group;d.favorite=old.favorite;d.id=old.id;devices.set(k,d);break;}}if(!exists)devices.add(d);}int added=devices.size()-before;if(!save()){devices.clear();devices.addAll(original);return;}if(found.isEmpty())showHome();else showRecorder(recorderKey(found.get(0)));toast(added+" channels added; "+(chosen.size()-found.size())+" failed; "+(found.size()-added)+" already saved.");});}).show();}
     void chooseRecording(Onvif c,java.util.List<Onvif.Entry> entries){if(!masterOnly())return;if(entries.isEmpty()){toast("No recordings returned by this recorder.");return;}String[] names=new String[entries.size()];for(int i=0;i<entries.size();i++)names[i]=entries.get(i).name+" ("+entries.get(i).token+")";new AlertDialog.Builder(this).setTitle("Recorder recordings").setItems(names,(a,b)->{Onvif.Entry e=entries.get(b);work("Requesting replay stream…",()->c.replay(e),url->{replayName=e.name;replayUrl=url;showReplay();});}).setNegativeButton("Close",null).show();}
     void manualReplay(){if(!masterOnly())return;LinearLayout f=vertical();f.setPadding(dp(20),dp(10),dp(20),dp(10));EditText u=field(f,"Recorder playback RTSP URL","rtsp://IP:554/recording","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);f.addView(txt("Enter a playback URL supplied by your recorder. It is not saved.",12,MUTED));new AlertDialog.Builder(this).setTitle("Open recorded stream").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Play",(a,b)->{String raw=u.getText().toString().trim();Uri parsed=Uri.parse(raw);if(!"rtsp".equalsIgnoreCase(parsed.getScheme())||parsed.getHost()==null){toast("Valid RTSP playback URL required.");return;}replayName="Recorder playback";replayUrl=raw;showReplay();}).show();}
     void showReplay(){if(!masterOnly())return;live=false;full=false;reset();heading("RECORDING PLAYBACK","Experimental • Compatible RTSP replay");root.addView(button("Back to devices",this::showHome));root.addView(bold(replayName,16,GOLD));TextView status=txt("Connecting…",13,MUTED);root.addView(status);PlayerView pv=new PlayerView(this);pv.setUseController(true);root.addView(pv,new LinearLayout.LayoutParams(-1,0,1));ExoPlayer p=new ExoPlayer.Builder(this).build();players.add(p);pv.setPlayer(p);p.addListener(new Player.Listener(){public void onPlaybackStateChanged(int state){if(state==Player.STATE_READY)status.setText("Recording stream ready");else if(state==Player.STATE_ENDED)status.setText("Playback ended");}public void onPlayerError(PlaybackException e){status.setText("Replay not supported by this player/recorder. Try the vendor playback URL.");}});try{p.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(replayUrl)));p.prepare();p.play();}catch(Exception e){status.setText("Invalid replay stream");}root.addView(txt("ONVIF clock-range playback and date/time search are not supported in this version. Some recorders require those extensions.",12,MUTED));}
@@ -872,7 +954,7 @@ public class MainActivity extends Activity {
     @Override protected void onPostResume(){super.onPostResume();if(!isFinishing()&&signedIn())UpdateChecker.resume(this);}
     @Override protected void onPause(){UpdateChecker.pause(this);super.onPause();}
     @Override protected void onStart(){super.onStart();if(onlineMode&&central==null)return;foreground=true;int timeout=localProfile().getInt("timeout",5);if(signedIn()&&backgroundAt>0&&!externalResultPending&&(BiometricAccess.enabled(this)||(timeout>0&&android.os.SystemClock.elapsedRealtime()-backgroundAt>=timeout*60000L))){lockWorkspace();return;}backgroundAt=0;if(onlineMode)verifyCentral(true);else if(replayUrl!=null&&players.isEmpty())showReplay();else if(live&&players.isEmpty())showLive();}
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(replayUrl!=null)showReplay();else if(live)showLive();else if(!signedIn())showLogin();else if(page.equals("Account"))showAccount();else if(page.equals("Events"))showEvents();else if(page.equals("Users"))showUsers();else if(page.equals("Settings"))showSettings();else if(page.equals("Profile"))showProfile();else if(page.equals("Sharing"))showSharing();else if(page.equals("Security"))showSecurity();else if(page.equals("Help"))showHelp();else if(page.equals("Audit"))showAudit();else showHome();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(replayUrl!=null)showReplay();else if(live)showLive();else if(!signedIn())showLogin();else if(page.equals("Account"))showAccount();else if(page.equals("Events"))showEvents();else if(page.equals("Users"))showUsers();else if(page.equals("Settings"))showSettings();else if(page.equals("Profile"))showProfile();else if(page.equals("Sharing"))showSharing();else if(page.equals("Security"))showSecurity();else if(page.equals("Help"))showHelp();else if(page.equals("Audit"))showAudit();else if(page.equals("Recorder"))showRecorder(recorderFilter);else showHome();}
     @Override protected void onDestroy(){foreground=false;handler.removeCallbacks(centralPoll);releasePlayers();if(pendingSnapshot!=null)pendingSnapshot.recycle();super.onDestroy();}
-    @Override public void onBackPressed(){if(full){full=false;showLive();}else if(!signedIn())super.onBackPressed();else if(page.equals("Settings")||page.equals("Profile")||page.equals("Sharing")||page.equals("Security")||page.equals("Help")||page.equals("Users")||page.equals("Audit"))showAccount();else if(live||replayUrl!=null||!page.equals("Devices")||!recorderFilter.isEmpty()){recorderFilter="";showHome();}else if(BiometricAccess.enabled(this)){moveTaskToBack(true);}else super.onBackPressed();}
+    @Override public void onBackPressed(){if(full){full=false;showLive();}else if(!signedIn())super.onBackPressed();else if(page.equals("Settings")||page.equals("Profile")||page.equals("Sharing")||page.equals("Security")||page.equals("Help")||page.equals("Users")||page.equals("Audit"))showAccount();else if(live){returnFromCamera();}else if(page.equals("Recorder")){recorderFilter="";homeTab="Storage devices";showHome();}else if(replayUrl!=null||!page.equals("Devices")||!recorderFilter.isEmpty()){recorderFilter="";showHome();}else if(BiometricAccess.enabled(this)){moveTaskToBack(true);}else super.onBackPressed();}
 }
