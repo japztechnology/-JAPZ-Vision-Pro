@@ -1,0 +1,55 @@
+name: Windows desktop build
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-v10-dashboard]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install desktop dependencies
+        run: python -m pip install -r desktop/requirements.txt
+      - name: Validate and smoke test interface
+        run: |
+          python -m py_compile desktop/main.py
+          python desktop/main.py --smoke-test
+      - name: Build portable executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name JAPZ-Vision-Pro-Windows --collect-binaries cv2 --hidden-import win32crypt desktop/main.py
+      - name: Smoke test executable
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist/JAPZ-Vision-Pro-Windows.exe" -ArgumentList "--smoke-test" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Smoke test timed out" }
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed" }
+          $hash = (Get-FileHash dist/JAPZ-Vision-Pro-Windows.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  JAPZ-Vision-Pro-Windows.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JAPZ-Vision-Pro-Windows-10.0
+          path: |
+            dist/JAPZ-Vision-Pro-Windows.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+  publish:
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: JAPZ-Vision-Pro-Windows-10.0
+          path: release
+      - name: Publish separate Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          gh release create windows-v10.0 JAPZ-Vision-Pro-Windows.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro Windows 10.0" --latest=false --notes "Portable Windows-only executable. Redesigned monitoring interface, encrypted local device library, 1/4/9/16 channels, playback and snapshots. Unsigned EXE; physical camera and Windows user acceptance testing remain pending. Android releases unchanged."
