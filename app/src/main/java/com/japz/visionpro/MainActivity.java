@@ -381,8 +381,10 @@ public class MainActivity extends Activity {
         dialog.setContentView(panel);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(BG);dialog.getWindow().setNavigationBarColor(BG);}
     }
     private AlertDialog cloudDialog;
+    private android.app.Dialog cloudLiveDialog;
     private EzvizCloud cloudClient;
     private void closeCloud(){
+        closeCloudLive();
         AlertDialog old=cloudDialog;cloudDialog=null;
         if(old!=null&&old.isShowing())old.dismiss();
         EzvizCloud client=cloudClient;cloudClient=null;
@@ -412,9 +414,8 @@ public class MainActivity extends Activity {
         CheckBox encrypted=new CheckBox(this);encrypted.setText("Encrypted video");encrypted.setTextColor(WHITE);encrypted.setChecked(encryptedOnly);f.addView(encrypted);
         CheckBox reveal=new CheckBox(this);reveal.setText("Show verification code");reveal.setTextColor(WHITE);reveal.setOnCheckedChangeListener((v,on)->{code.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));code.setSelection(code.length());});f.addView(reveal);
         TextView status=txt("Enter your authorized token. For an existing cloud recorder, use Load cameras. No AppSecret or cloud token is saved by JAPZ.",13,MUTED);f.addView(status);gap(f,8);
-        SurfaceView surface=new SurfaceView(this);surface.setSecure(true);f.addView(surface,lp(-1,dp(220)));gap(f,6);
         TextView selection=bold("No camera selected",15,GOLD);f.addView(selection);
-        Button probe=button("Check device",()->{}),add=button("Add recorder",()->{}),load=button("Load all cameras",()->{}),choose=button("Choose camera",()->{}),play=button("Live preview",()->{});
+        Button probe=button("Check device",()->{}),add=button("Add recorder",()->{}),load=button("Load all cameras",()->{}),choose=button("Choose camera",()->{}),play=button("Open live view",()->{});
         LinearLayout actions=horizontal();actions.addView(probe,new LinearLayout.LayoutParams(0,dp(48),1));actions.addView(add,new LinearLayout.LayoutParams(0,dp(48),1));f.addView(actions);f.addView(load,lp(-1,dp(48)));gap(f,6);f.addView(choose,lp(-1,dp(48)));gap(f,6);f.addView(play,lp(-1,dp(48)));
         choose.setEnabled(false);play.setEnabled(false);
         LinearLayout cameraList=vertical();f.addView(cameraList);gap(f,8);
@@ -427,22 +428,21 @@ public class MainActivity extends Activity {
         Runnable clearList=()->{channels.clear();loadedSerial[0]="";loadedToken[0]="";selectedChannel[0]=-1;cameraList.removeAllViews();selection.setText("No camera selected");refreshButtons.run();};
         android.text.TextWatcher identityWatcher=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence x,int a,int c,int z){}public void onTextChanged(CharSequence x,int a,int b,int c){if(cloudDialog==dialog){generation[0]++;client.stopPlayback();clearList.run();}}public void afterTextChanged(android.text.Editable x){}};
         sn.addTextChangedListener(identityWatcher);token.addTextChangedListener(identityWatcher);
-        choose.setOnClickListener(v->{if(cloudDialog!=dialog||!signedIn()||!master()||busy[0]||channels.isEmpty())return;String[] names=new String[channels.size()];for(int k=0;k<names.length;k++)names[k]=channels.get(k).label();AlertDialog p=new AlertDialog.Builder(this).setTitle("Connected cameras ("+names.length+")").setItems(names,(a,b)->{if(b<channels.size())select.accept(channels.get(b));}).setNegativeButton("Close",null).create();picker[0]=p;p.show();});
+        choose.setOnClickListener(v->{if(cloudDialog!=dialog||!signedIn()||!master()||busy[0]||channels.isEmpty())return;String[] names=new String[channels.size()];for(int k=0;k<names.length;k++)names[k]=channels.get(k).label();AlertDialog p=new AlertDialog.Builder(this).setTitle("Connected cameras ("+names.length+")").setItems(names,(a,b)->{if(b<channels.size()){select.accept(channels.get(b));play.performClick();}}).setNegativeButton("Close",null).create();picker[0]=p;p.show();});
         java.util.function.IntConsumer action=mode->{
             if(cloudDialog!=dialog||!signedIn()||!masterOnly()||busy[0])return;
             String serial=QrDevice.parse(sn.getText().toString()).serial,access=token.getText().toString().trim(),verify=code.getText().toString().trim();
             int ch=selectedChannel[0];
             if(serial.isEmpty()||access.isEmpty()||access.length()>4096||verify.length()>128){toast("Enter the device serial and authorized token.");return;}
-            if((mode==1||(mode==2&&encrypted.isChecked()))&&verify.isEmpty()){code.requestFocus();code.setError("Enter the current device verification code");return;}
-            if(mode==2&&(ch<1||!loadedSerial[0].equals(serial)||!loadedToken[0].equals(access)||!surface.getHolder().getSurface().isValid())){toast("Load and select an authorized camera first.");return;}
+            if(mode==1&&verify.isEmpty()){code.requestFocus();code.setError("Enter the current device verification code");return;}
+            if(mode==2){
+                if(ch<1||!loadedSerial[0].equals(serial)||!loadedToken[0].equals(access)){toast("Load and select an authorized camera first.");return;}
+                EzvizChannels.Channel selected=null;for(EzvizChannels.Channel row:channels)if(row.number==ch){selected=row;break;}
+                if(selected!=null){showCloudLive(dialog,client,serial,access,new ArrayList<>(channels),selected,verify,encrypted.isChecked());code.setText("");reveal.setChecked(false);}return;
+            }
             Runnable run=()->{
                 if(cloudDialog!=dialog||!signedIn()||!masterOnly()||busy[0]||!serial.equals(QrDevice.parse(sn.getText().toString()).serial)||!access.equals(token.getText().toString().trim()))return;
                 busy[0]=true;sn.setEnabled(false);token.setEnabled(false);code.setEnabled(false);refreshButtons.run();int gen=++generation[0];status.setText("Contacting EZVIZ cloud…");
-                if(mode==2){
-                    try{client.authorize(access);client.play(serial,ch,verify,surface.getHolder(),new Handler(Looper.getMainLooper(),msg->{if(cloudDialog==dialog&&signedIn()&&gen==generation[0]){if(msg.what==102)status.setText("Cloud playback started — confirm the picture");else if(msg.what==103){int error=EzvizCloud.playErrorCode(msg.obj);if(error==400035||error==400036){encrypted.setChecked(true);code.setText("");reveal.setChecked(false);code.requestFocus();code.setError(error==400035?"Verification code required":"Incorrect verification code");status.setText("Enter the current encryption code, then retry Live preview.");}else status.setText("Cloud live view rejected. Check authorization, channel and network."+(error>0?" (Code "+error+")":""));}}return true;}));status.setText("Starting cloud preview…");}
-                    catch(Exception|LinkageError ex){status.setText("Cloud preview failed. Check SDK configuration and permissions.");}
-                    busy[0]=false;sn.setEnabled(true);token.setEnabled(true);code.setEnabled(true);refreshButtons.run();return;
-                }
                 new Thread(()->{ArrayList<EzvizChannels.Channel> result=null;String message;
                     try{client.authorize(access);client.stopPlayback();
                         if(mode==0)message=client.probe(serial);
@@ -455,8 +455,8 @@ public class MainActivity extends Activity {
                     runOnUiThread(()->{if(cloudDialog!=dialog||!signedIn()||gen!=generation[0])return;busy[0]=false;sn.setEnabled(true);token.setEnabled(true);code.setEnabled(true);status.setText(resultMessage);
                         if(rows!=null){clearList.run();channels.addAll(rows);loadedSerial[0]=serial;loadedToken[0]=access;
                             if(!rows.isEmpty()){cameraList.addView(bold(rows.get(0).recorderName+" • "+rows.size()+" cameras",17,GOLD));gap(cameraList,6);
-                                for(EzvizChannels.Channel row:rows){Button tile=button(row.label(),()->{select.accept(row);});tile.setBackground(premium(false));cameraList.addView(tile,lp(-1,dp(48)));gap(cameraList,4);}
-                                EzvizChannels.Channel first=rows.get(0);for(EzvizChannels.Channel row:rows)if(row.number==initialChannel){first=row;break;}select.accept(first);
+                                for(EzvizChannels.Channel row:rows){Button tile=button(row.label()+"  ›",()->{select.accept(row);play.performClick();});tile.setBackground(premium(false));cameraList.addView(tile,lp(-1,dp(48)));gap(cameraList,4);}
+                                EzvizChannels.Channel first=rows.get(0);for(EzvizChannels.Channel row:rows)if(row.number==initialChannel){first=row;break;}select.accept(first);scroll.post(()->{if(cloudDialog==dialog)scroll.smoothScrollTo(0,cameraList.getTop());});
                             }}
                         refreshButtons.run();});
                 }).start();
@@ -464,10 +464,65 @@ public class MainActivity extends Activity {
             if(mode==1)new AlertDialog.Builder(this).setTitle("Add authorized recorder").setMessage("Add this recorder to the account authorized by your token? Existing cloud ownership will not be unbound or changed without manufacturer permission.").setPositiveButton("Add",(a,b)->run.run()).setNegativeButton("Cancel",null).show();else run.run();
         };
         probe.setOnClickListener(v->action.accept(0));add.setOnClickListener(v->action.accept(1));load.setOnClickListener(v->action.accept(3));play.setOnClickListener(v->action.accept(2));
-        dialog.setOnDismissListener(v->{generation[0]++;if(picker[0]!=null)picker[0].dismiss();sn.removeTextChangedListener(identityWatcher);token.removeTextChangedListener(identityWatcher);token.setText("");code.setText("");loadedToken[0]="";channels.clear();if(cloudDialog==dialog){cloudDialog=null;cloudClient=null;}client.close();});
+        dialog.setOnDismissListener(v->{generation[0]++;if(cloudDialog==dialog)closeCloudLive();if(picker[0]!=null)picker[0].dismiss();sn.removeTextChangedListener(identityWatcher);token.removeTextChangedListener(identityWatcher);token.setText("");code.setText("");loadedToken[0]="";channels.clear();if(cloudDialog==dialog){cloudDialog=null;cloudClient=null;}client.close();});
         dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
+    private void closeCloudLive(){
+        android.app.Dialog old=cloudLiveDialog;cloudLiveDialog=null;
+        if(old!=null&&old.isShowing())old.dismiss();
+    }
+    private void showCloudLive(AlertDialog owner,EzvizCloud client,String serial,String access,ArrayList<EzvizChannels.Channel> channels,EzvizChannels.Channel selected,String initialCode,boolean encrypted){
+        if(cloudDialog!=owner||cloudClient!=client||!signedIn()||!master())return;
+        closeCloudLive();
+        android.app.Dialog viewer=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        cloudLiveDialog=viewer;
+        LinearLayout panel=vertical();panel.setBackgroundColor(BG);panel.setPadding(dp(12),dp(16),dp(12),dp(16));
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(button("‹",viewer::dismiss),lp(dp(44),dp(44)));
+        TextView title=bold(selected.name,19,WHITE);title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(brandIcon(40));panel.addView(header);gap(panel,10);
+        TextView channelLabel=txt(selected.recorderName+" • Channel "+selected.number+" • Cloud",13,GOLD);panel.addView(channelLabel);gap(panel,8);
+        SurfaceView surface=new SurfaceView(this);surface.setSecure(true);surface.setKeepScreenOn(true);panel.addView(surface,new LinearLayout.LayoutParams(-1,0,1));
+        TextView status=txt("Preparing video surface…",14,GOLD);panel.addView(status);gap(panel,8);
+        LinearLayout keyPanel=vertical();
+        EditText key=field(keyPanel,"Video encryption code","Current device verification code",initialCode,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);key.setSaveEnabled(false);
+        CheckBox reveal=new CheckBox(this);reveal.setText("Show code");reveal.setTextColor(WHITE);reveal.setOnCheckedChangeListener((v,on)->{key.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));key.setSelection(key.length());});keyPanel.addView(reveal);panel.addView(keyPanel);
+        final boolean[] requireCode={encrypted};final int[] generation={0};final EzvizChannels.Channel[] current={selected};final AlertDialog[] channelPicker={null};
+        final Runnable timeout=()->{if(cloudLiveDialog==viewer&&signedIn())status.setText("No playback confirmation. Check cloud permission, network and encryption code, then reconnect.");};
+        Runnable start=()->{
+            if(cloudLiveDialog!=viewer||cloudDialog!=owner||!signedIn()||!master())return;
+            if(!surface.getHolder().getSurface().isValid()){status.setText("Waiting for video surface…");return;}
+            String verify=key.getText().toString().trim();
+            if(verify.length()>128){key.setError("Verification code is too long");return;}
+            if(requireCode[0]&&verify.isEmpty()){keyPanel.setVisibility(View.VISIBLE);key.requestFocus();key.setError("Enter the device encryption code");status.setText("Encrypted video — enter code and tap Reconnect");return;}
+            handler.removeCallbacks(timeout);int gen=++generation[0];status.setText("Connecting to authorized cloud camera…");
+            try{
+                client.authorize(access);
+                client.play(serial,current[0].number,verify,surface.getHolder(),new Handler(Looper.getMainLooper(),msg->{
+                    if(cloudLiveDialog!=viewer||cloudDialog!=owner||!signedIn()||gen!=generation[0])return true;
+                    if(msg.what==102){handler.removeCallbacks(timeout);status.setText("Playback started • confirm picture");}
+                    else if(msg.what==103){handler.removeCallbacks(timeout);int error=EzvizCloud.playErrorCode(msg.obj);
+                        if(error==400035||error==400036){requireCode[0]=true;key.setText("");reveal.setChecked(false);keyPanel.setVisibility(View.VISIBLE);key.requestFocus();key.setError(error==400035?"Code required":"Incorrect verification code");status.setText("Enter current encryption code and reconnect.");}
+                        else status.setText("Cloud video unavailable. Check permission, network and device."+(error>0?" (Code "+error+")":""));
+                    }return true;
+                }));handler.postDelayed(timeout,20000);
+            }catch(Exception|LinkageError ex){status.setText("Cloud player failed. Check authorized SDK configuration.");}
+        };
+        keyPanel.setVisibility(encrypted||!initialCode.isEmpty()?View.VISIBLE:View.GONE);
+        LinearLayout controls=horizontal();rowButton(controls,"Reconnect",start);rowButton(controls,"Encryption",()->{keyPanel.setVisibility(keyPanel.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);});panel.addView(controls);
+        LinearLayout navigation=horizontal();rowButton(navigation,"Camera list",()->{
+            if(cloudLiveDialog!=viewer||!signedIn()||!master())return;
+            String[] labels=new String[channels.size()];for(int k=0;k<labels.length;k++)labels[k]=channels.get(k).label();
+            AlertDialog pick=new AlertDialog.Builder(this).setTitle("Connected cameras ("+labels.length+")").setItems(labels,(a,b)->{if(cloudLiveDialog!=viewer||!signedIn()||!master())return;current[0]=channels.get(b);title.setText(current[0].name);channelLabel.setText(current[0].recorderName+" • Channel "+current[0].number+" • Cloud");start.run();}).setNegativeButton("Close",null).create();channelPicker[0]=pick;pick.show();
+        });rowButton(navigation,"Back to NVR",viewer::dismiss);panel.addView(navigation);
+        surface.getHolder().addCallback(new android.view.SurfaceHolder.Callback(){
+            public void surfaceCreated(android.view.SurfaceHolder holder){surface.post(start);}
+            public void surfaceChanged(android.view.SurfaceHolder holder,int format,int width,int height){}
+            public void surfaceDestroyed(android.view.SurfaceHolder holder){generation[0]++;handler.removeCallbacks(timeout);if(cloudLiveDialog==viewer)client.stopPlayback();}
+        });
+        viewer.setOnDismissListener(v->{generation[0]++;handler.removeCallbacks(timeout);if(channelPicker[0]!=null)channelPicker[0].dismiss();key.setText("");if(cloudLiveDialog==viewer)cloudLiveDialog=null;client.stopPlayback();});
+        viewer.setContentView(panel);viewer.show();if(viewer.getWindow()!=null){viewer.getWindow().setLayout(-1,-1);viewer.getWindow().setStatusBarColor(BG);viewer.getWindow().setNavigationBarColor(BG);viewer.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+    }
     private android.app.Dialog connectionPanel(LinearLayout content,boolean bottom){
         android.app.Dialog d=new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
