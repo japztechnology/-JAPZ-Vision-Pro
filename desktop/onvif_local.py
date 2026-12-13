@@ -97,20 +97,29 @@ def multicast_discover(cancel,adapter=None,seconds=5):
         while not cancel.is_set() and time.monotonic()<deadline and len(found)<128:
             try:raw,peer=sock.recvfrom(65535)
             except socket.timeout:continue
-            if adapter and ipaddress.IPv4Address(peer[0]) not in ipaddress.IPv4Network((adapter["ip"],adapter["prefix"]),strict=False):continue
             for d in parse_discovery(raw,peer[0]):
-                d["status"]="ONVIF discovered";d["ports"]="";found.setdefault(d["ip"],d)
+                outside=bool(adapter and ipaddress.IPv4Address(d["ip"]) not in ipaddress.IPv4Network((adapter["ip"],adapter["prefix"]),strict=False))
+                d["status"]="ONVIF discovered (other subnet)" if outside else "ONVIF discovered";d["ports"]="";found.setdefault(d["ip"],d)
     return found
-def candidate_ports(ip,source,cancel):
+def candidate_ports(ip,source,cancel,ports=(554,8554,8000,37777)):
+    if not local_ip(ip):raise ValueError("Private local device IP required")
     open_ports=[]
-    for port in (554,8554,8000,37777):
+    for port in ports:
         if cancel.is_set():break
         try:
             with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
-                sock.settimeout(.35);sock.bind((source,0))
+                sock.settimeout(.8 if not source else .35)
+                if source:sock.bind((source,0))
                 if sock.connect_ex((ip,port))==0:open_ports.append(port)
         except OSError:continue
     return open_ports
+def check_device_ip(ip,cancel):
+    """Check only the explicitly entered private device IP, using Windows routing."""
+    ip=local_ip(ip)
+    if not ip:raise ValueError("Enter the actual private NVR or camera IP.")
+    ports=candidate_ports(ip,None,cancel,(80,443,554,8554,8000,37777))
+    if not ports:return []
+    return [{"ip":ip,"endpoint":"http://"+ip+"/onvif/device_service","name":"Manually checked device","hardware":"Not verified","kind":"Candidate","status":"Reachable service; unverified","ports":", ".join(map(str,ports))}]
 def discover(cancel,adapter=None,include_candidates=False,progress=None):
     found={}
     try:found=multicast_discover(cancel,adapter)
@@ -131,7 +140,7 @@ def discover(cancel,adapter=None,include_candidates=False,progress=None):
                 except Exception:continue
                 if ports:
                     found[ip]={"ip":ip,"endpoint":"http://"+ip+"/onvif/device_service","name":"Possible camera / recorder","hardware":"Not verified","kind":"Candidate","status":"CCTV port open; unverified","ports":", ".join(map(str,ports))}
-    return sorted(found.values(),key=lambda d:(d.get("status")!="ONVIF discovered",ipaddress.IPv4Address(d["ip"])))
+    return sorted(found.values(),key=lambda d:(not d.get("status","").startswith("ONVIF discovered"),ipaddress.IPv4Address(d["ip"])))
 def soap(endpoint,ip,namespace,action,body,username,password):
     safe_endpoint(endpoint,ip)
     nonce=os.urandom(20);created=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

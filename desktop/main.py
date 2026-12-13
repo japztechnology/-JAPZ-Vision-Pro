@@ -19,7 +19,7 @@ import onvif_local
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.12"
+VERSION="10.13"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -707,6 +707,7 @@ class DiscoveryWizard:
         self.tree.pack(fill="both",expand=True);self.tree.bind("<Double-Button-1>",lambda _:self.connect_selected())
         for k,d in enumerate(self.found):self.tree.insert("","end",iid=str(k),values=(d["name"],d["ip"],d.get("ports") or str(urlsplit(d["endpoint"]).port or (443 if d["endpoint"].startswith("https:") else 80)),d.get("status","ONVIF discovered")))
         self.action("Cancel",self.close,side="left");self.action("Manual RTSP",self.manual,side="left");self.action("Manual IP",lambda:self.credentials(None),side="left")
+        self.action("Check NVR IP",self.check_ip,side="left")
         self.action("Connect selected",self.connect_selected,True);self.action("Scan network",self.scan)
         self.status.config(text="Choose your Wi-Fi adapter and click Scan network.")
     def populate_adapters(self):
@@ -731,6 +732,18 @@ class DiscoveryWizard:
         def work():
             try:self.events.put(("scan",onvif_local.discover(self.cancel,adapter,fallback,lambda msg:self.events.put(("progress",msg)))))
             except Exception:self.events.put(("error","Network discovery failed. Check the selected adapter and Windows firewall."))
+        threading.Thread(target=work,daemon=True).start()
+    def check_ip(self):
+        if self.busy:return
+        from tkinter import simpledialog
+        ip=simpledialog.askstring("Check NVR IP","Enter the actual NVR or camera IPv4 address. Windows must have a route to this device.",parent=self.win)
+        if not ip:return
+        ip=onvif_local.local_ip(ip.strip())
+        if not ip:self.status.config(text="Enter a valid private IPv4 device address.");return
+        self.busy=True;self.progress.start(14);self.status.config(text="Checking service connectivity to "+ip+"…")
+        def work():
+            try:self.events.put(("ipcheck",(ip,onvif_local.check_device_ip(ip,self.cancel))))
+            except Exception:self.events.put(("error","Device IP check failed."))
         threading.Thread(target=work,daemon=True).start()
     def manual(self):
         if self.busy:return
@@ -811,8 +824,15 @@ class DiscoveryWizard:
                 self.adapter_loading=False;self.adapters=result;self.adapter_index=0
                 if hasattr(self,"adapter_choice") and self.adapter_choice.winfo_exists():self.populate_adapters()
             elif kind=="scan":
-                self.busy=False;self.progress.stop();self.found=result;self.show_scan();confirmed=sum(d.get("status")=="ONVIF discovered" for d in result)
+                self.busy=False;self.progress.stop();self.found=result;self.show_scan();confirmed=sum(d.get("status","").startswith("ONVIF discovered") for d in result)
                 self.status.config(text=f"{confirmed} ONVIF device(s), {len(result)-confirmed} unverified CCTV candidate(s)." if result else "No device found. Verify NVR IP/subnet, Wi-Fi isolation, ONVIF and firewall. Manual IP is available.")
+            elif kind=="ipcheck":
+                self.busy=False;self.progress.stop();ip,rows=result
+                if rows:
+                    known=next((d for d in self.found if d["ip"]==ip and d.get("status","").startswith("ONVIF discovered")),None)
+                    if not known:self.found=[d for d in self.found if d["ip"]!=ip]+rows
+                    self.show_scan();self.status.config(text="Device service reachable at "+ip+". Select the row to connect. Device type is not verified.")
+                else:self.status.config(text="No tested CCTV/web service reachable at "+ip+". Check routing, firewall, actual device address and service ports.")
             elif kind=="channels":
                 self.busy=False;self.progress.stop();self.rows=result;self.verified=set()
                 if self.rows:self.channels()
@@ -1202,7 +1222,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.12")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.13")==version_tuple(VERSION)
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
         assert onvif_local.local_ip("8.8.8.8") is None
         assert onvif_local.stream_url("rtsp://192.168.1.20:554/live","192.168.1.20","user","p@ss").endswith("user:p%40ss@192.168.1.20:554/live")

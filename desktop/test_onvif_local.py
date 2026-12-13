@@ -22,4 +22,13 @@ class DiscoveryTests(unittest.TestCase):
     def test_probes(self):
         self.assertIn(b"tds:Device",o.probe_message("tds:Device"))
         self.assertNotIn(b"<d:Types>",o.probe_message(""))
+    def test_explicit_other_subnet(self):
+        from unittest.mock import patch
+        import threading
+        with patch.object(o,"candidate_ports",return_value=[554]) as probe:
+            rows=o.check_device_ip("10.255.254.1",threading.Event())
+            self.assertEqual(rows[0]["ip"],"10.255.254.1")
+            self.assertEqual(rows[0]["kind"],"Candidate")
+            self.assertIsNone(probe.call_args.args[1])
+        with self.assertRaises(ValueError):o.check_device_ip("8.8.8.8",threading.Event())
 if __name__=="__main__":unittest.main()
