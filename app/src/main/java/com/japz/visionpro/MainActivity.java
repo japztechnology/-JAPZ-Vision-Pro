@@ -434,27 +434,30 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Remote NVR access through VPN").setMessage("At the recorder location, configure a trusted router VPN or approved subnet gateway. Connect your phone to that VPN and use the NVR private IP. Direct ONVIF or RTSP does not need a manufacturer cloud account. Platform Access / Hik-Connect does not establish a route for JAPZ. Do not expose recorder service ports directly to the internet.").setPositiveButton("Check NVR IP",(a,b)->checkNvrIp()).setNeutralButton("Direct NVR",(a,b)->directRecorder("")).setNegativeButton("Close",null).show();
     }
     void directRecorder(String initial){directRecorder(initial,"",8);}
-    void directRecorder(String initial,String model,int channels){
+    void directRecorder(String initial,String model,int channels){directRecorder(initial,model,channels,8000,554,0);}
+    void directRecorder(String initial,String model,int channels,int servicePort,int videoPort,int brandIndex){
         if(!masterOnly()||!signedIn())return;
         LinearLayout f=vertical();f.setPadding(dp(20),dp(8),dp(20),dp(10));
-        Spinner brand=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Hikvision / HiLook","Dahua"});brand.setAdapter(choices);f.addView(brand);
+        Spinner brand=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Hikvision / HiLook","Dahua"});brand.setAdapter(choices);brand.setSelection(brandIndex);f.addView(brand);
         EditText name=field(f,"Recorder name","Office NVR",model,InputType.TYPE_CLASS_TEXT);
         EditText ip=field(f,"Private NVR IP (LAN / VPN)","10.x.x.x",initial,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        EditText port=field(f,"RTSP port","554","554",InputType.TYPE_CLASS_NUMBER);
+        EditText service=field(f,"Device server / SDK port","8000",String.valueOf(servicePort),InputType.TYPE_CLASS_NUMBER);
+        EditText port=field(f,"RTSP video port","554",String.valueOf(videoPort),InputType.TYPE_CLASS_NUMBER);
+        brand.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){int last=brandIndex;public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){if(position!=last){service.setText(position==0?"8000":"37777");last=position;}}public void onNothingSelected(android.widget.AdapterView<?> parent){}});
         EditText count=field(f,"Number of channels (1–64)","8",String.valueOf(channels),InputType.TYPE_CLASS_NUMBER);
         EditText user=field(f,"Device username","admin","admin",InputType.TYPE_CLASS_TEXT);
         EditText pw=field(f,"Device password","Password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         CheckBox eye=new CheckBox(this);eye.setText("Show password");eye.setTextColor(WHITE);eye.setOnCheckedChangeListener((v,on)->{pw.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));pw.setSelection(pw.length());});f.addView(eye);
-        f.addView(txt("Use an authorized recorder on a trusted LAN or VPN. The listed channel addresses are configured, not discovered. Preview video before importing.",12,MUTED));
+        f.addView(txt("Server port is tested for reachability only; native SDK login is not installed in Android. RTSP video uses its separate configured port (usually 554 or 10554). Use authorized LAN/VPN access. Preview before importing.",12,MUTED));
         ScrollView sc=new ScrollView(this);sc.addView(f);
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Direct NVR connection").setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();d.show();
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String host=ip.getText().toString().trim(),un=user.getText().toString(),pass=pw.getText().toString(),label=name.getText().toString().trim();
-            int p,n;
-            try{p=Integer.parseInt(port.getText().toString());n=Integer.parseInt(count.getText().toString());if(p<1||p>65535||n<1||n>64)throw new NumberFormatException();}
-            catch(NumberFormatException e){toast("Enter a valid RTSP port and channel count.");return;}
+            int p,n,sdk;
+            try{p=Integer.parseInt(port.getText().toString());sdk=Integer.parseInt(service.getText().toString());n=Integer.parseInt(count.getText().toString());if(p<1||p>65535||sdk<1||sdk>65535||n<1||n>64)throw new NumberFormatException();}
+            catch(NumberFormatException e){toast("Enter valid server/video ports and channel count.");return;}
             if(!Onvif.privateIp(host)||un.isEmpty()||un.contains(":")||pass.isEmpty()){toast("Enter the private NVR IP and device credentials.");return;}
-            boolean hik=brand.getSelectedItemPosition()==0;String group=(label.isEmpty()?(hik?"Hikvision":"Dahua"):label)+" ("+host+")";
+            int selectedBrand=brand.getSelectedItemPosition();boolean hik=selectedBrand==0;String group=(label.isEmpty()?(hik?"Hikvision":"Dahua"):label)+" ("+host+")";
             ArrayList<Device> rows=new ArrayList<>();
             String base="rtsp://"+host+":"+p,auth=Uri.encode(un)+":"+Uri.encode(pass)+"@"+host+":"+p;
             for(int i=1;i<=n;i++){
@@ -463,10 +466,14 @@ public class MainActivity extends Activity {
                 Device row=new Device("Channel "+i,"rtsp://"+auth+main);row.sub=base+sub;row.group=group;rows.add(row);
             }
             pw.setText("");d.dismiss();
-            work("Testing configured RTSP port…",()->{
-                try(java.net.Socket sock=new java.net.Socket()){sock.connect(new java.net.InetSocketAddress(host,p),2500);return true;}
-                catch(java.io.IOException e){return false;}
-            },reachable->{if(reachable)chooseDirectPreview(rows);else new AlertDialog.Builder(this).setTitle("RTSP port not reachable").setMessage("Check the NVR RTSP port, firewall and LAN/VPN route. Ping alone does not verify video access.").setPositiveButton("Edit connection",(x,y)->directRecorder(host)).setNegativeButton("Close",null).show();});
+            work("Testing device server and RTSP video ports…",()->new boolean[]{Onvif.portReachable(host,sdk),Onvif.portReachable(host,p)},reachable->{
+                String status="Device server "+sdk+": "+(reachable[0]?"reachable":"not reachable")+"\nRTSP video "+p+": "+(reachable[1]?"reachable":"not reachable");
+                if(reachable[1]){
+                    new AlertDialog.Builder(this).setTitle("Connection test").setMessage(status+"\n\nTCP access only; preview verifies login and video.").setPositiveButton("Preview channels",(x,y)->chooseDirectPreview(rows)).setNegativeButton("Close",null).show();
+                }else{
+                    new AlertDialog.Builder(this).setTitle("Video port not reachable").setMessage(status+"\n\n"+(reachable[0]?"The server port responds, but Android does not have the manufacturer SDK to play through that port. Check the actual RTSP port on the recorder.":"Check recorder address, firewall and LAN/VPN route.")).setPositiveButton("Edit connection",(x,y)->directRecorder(host,label,n,sdk,p,selectedBrand)).setNegativeButton("Close",null).show();
+                }
+            });
         });
     }
     void chooseDirectPreview(ArrayList<Device> rows){
@@ -542,7 +549,7 @@ public class MainActivity extends Activity {
             try{
                 if(lock!=null)lock.acquire();
                 try{for(String url:Onvif.discover(selectedNetwork)){String host=Uri.parse(url).getHost();if(Onvif.privateIp(host))found.put(host,new Onvif.LocalDevice(host,"ONVIF device","Discovered",url,1,false));}}catch(Exception ignored){}
-                try{for(Onvif.LocalDevice row:Onvif.discoverSadp(selectedNetwork,iface)){Onvif.LocalDevice old=found.get(row.ip);found.put(row.ip,old==null?row:new Onvif.LocalDevice(row.ip,row.model,row.status,old.endpoint,row.count,true));}}catch(Exception ignored){}
+                try{for(Onvif.LocalDevice row:Onvif.discoverSadp(selectedNetwork,iface)){Onvif.LocalDevice old=found.get(row.ip);found.put(row.ip,old==null?row:new Onvif.LocalDevice(row.ip,row.model,row.status,old.endpoint,row.count,true,row.serverPort));}}catch(Exception ignored){}
                 return new ArrayList<>(found.values());
             }finally{if(lock!=null&&lock.isHeld())lock.release();}
         },results->{
@@ -562,7 +569,7 @@ public class MainActivity extends Activity {
     void onlineDeviceDetails(Onvif.LocalDevice row){
         if(!masterOnly()||!signedIn())return;
         String info=row.model+"\n"+row.ip+"\nStatus: "+row.status+"\n\nLocal discovery does not verify Hik-Connect account ownership. Existing cloud bindings are not modified.";
-        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Device details").setMessage(info).setPositiveButton(row.sadp?"Connect directly":"Connect ONVIF",(a,v)->{if(row.sadp)directRecorder(row.ip,row.model,row.count);else onvifLogin(row.endpoint);}).setNegativeButton("Close",null);
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Device details").setMessage(info).setPositiveButton(row.sadp?"Connect directly":"Connect ONVIF",(a,v)->{if(row.sadp)directRecorder(row.ip,row.model,row.count,row.serverPort,554,0);else onvifLogin(row.endpoint);}).setNegativeButton("Close",null);
         if(row.sadp)b.setNeutralButton("Cloud sharing help",(a,v)->new AlertDialog.Builder(this).setTitle("Hik-Connect cloud sharing").setMessage("If the NVR belongs to an existing Hik-Connect account, ask its owner to share access in the official Hik-Connect app. JAPZ cannot query or change cloud bindings without an approved integration. Direct LAN/VPN access requires the authorized device login.").setPositiveButton("Official sharing help",(x,y)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.hik-connect.com/views/terms/helpAndroid/Hik%20Sharing%20Device%20to%20Others.html")))).setNegativeButton("Close",null).show());
         b.show();
     }

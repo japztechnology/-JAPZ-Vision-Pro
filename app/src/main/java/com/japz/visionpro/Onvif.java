@@ -53,10 +53,14 @@ final class Onvif {
         for(int i=0;i<4;i++){n[i]=Integer.parseInt(parts[i]);if(n[i]>255)return false;}
         return n[0]==10||(n[0]==172&&n[1]>=16&&n[1]<=31)||(n[0]==192&&n[1]==168)||(n[0]==169&&n[1]==254);
     }
+    static boolean portReachable(String ip,int port){
+        if(!privateIp(ip)||port<1||port>65535)return false;
+        try(Socket socket=new Socket()){socket.connect(new InetSocketAddress(ip,port),2500);return true;}catch(IOException ignored){return false;}
+    }
     static List<Integer> reachablePorts(String ip)throws Exception {
         if(!privateIp(ip))throw new IOException("Enter a private IPv4 address of your own NVR or camera.");
         List<Integer> ports=new ArrayList<>();
-        for(int port:new int[]{80,443,554,8554,8000,37777}){
+        for(int port:new int[]{80,443,554,10554,8554,8000,37777}){
             try(Socket socket=new Socket()){socket.connect(new InetSocketAddress(ip,port),900);ports.add(port);}catch(IOException ignored){}
         }
         return ports;
@@ -66,8 +70,9 @@ final class Onvif {
         return msg.getBytes(StandardCharsets.UTF_8);
     }
     static final class LocalDevice {
-        final String ip,model,status,endpoint;final int count;final boolean sadp;
-        LocalDevice(String i,String m,String s,String e,int c,boolean h){ip=i;model=m;status=s;endpoint=e;count=c;sadp=h;}
+        final String ip,model,status,endpoint;final int count,serverPort;final boolean sadp;
+        LocalDevice(String i,String m,String s,String e,int c,boolean h){this(i,m,s,e,c,h,8000);}
+        LocalDevice(String i,String m,String s,String e,int c,boolean h,int port){ip=i;model=m;status=s;endpoint=e;count=c;sadp=h;serverPort=port;}
     }
     static int positive(String text,int fallback,int max){try{int n=Integer.parseInt(text);return n>0&&n<=max?n:fallback;}catch(Exception e){return fallback;}}
     static LocalDevice parseSadp(byte[] raw,String peer,String id){
@@ -80,7 +85,7 @@ final class Onvif {
             String active=first(d,"Activated");
             String state="true".equalsIgnoreCase(active)?"Active":"false".equalsIgnoreCase(active)?"Inactive":"Activation unknown";
             int count=Math.max(1,Math.min(64,positive(first(d,"DigitalChannelNum"),0,1024)+positive(first(d,"AnalogChannelNum"),0,1024)));
-            return new LocalDevice(ip,model,state,"http://"+ip+":"+positive(first(d,"HttpPort"),80,65535)+"/onvif/device_service",count,true);
+            return new LocalDevice(ip,model,state,"http://"+ip+":"+positive(first(d,"HttpPort"),80,65535)+"/onvif/device_service",count,true,positive(first(d,"CommandPort"),8000,65535));
         }catch(Exception ignored){return null;}
     }
     static List<LocalDevice> discoverSadp(android.net.Network network,String iface)throws Exception{
