@@ -11,7 +11,7 @@ final class EzvizCloud {
     private final Object sdk;
     private Object player;
     private volatile boolean closed;
-    static boolean configured(){return !BuildConfig.EZVIZ_APP_KEY.isEmpty();}
+    static boolean configured(){return !BuildConfig.EZVIZ_APP_KEY.isEmpty()&&!BuildConfig.EZVIZ_API_URL.isEmpty()&&!BuildConfig.EZVIZ_AUTH_URL.isEmpty();}
     EzvizCloud(Application app)throws Exception{
         if(!configured())throw new IllegalStateException("Developer configuration required");
         Class<?> type=Class.forName("com.videogo.openapi.EZGlobalSDK");
@@ -20,6 +20,9 @@ final class EzvizCloud {
         type.getMethod("showSDKLog",boolean.class).invoke(null,false);
         sdk=type.getMethod("getInstance").invoke(null);
         if(sdk==null)throw new IllegalStateException("SDK unavailable");
+        call(sdk,"setServerUrl",new Class<?>[]{String.class,String.class},BuildConfig.EZVIZ_API_URL,BuildConfig.EZVIZ_AUTH_URL);
+        // Cloud relay is supported by the SDK; let the provider choose the supported streaming route.
+        try{type.getMethod("enableP2P",boolean.class).invoke(null,true);}catch(NoSuchMethodException ignored){}
     }
     private static Object call(Object target,String name,Class<?>[] types,Object... args)throws Exception{
         return target.getClass().getMethod(name,types).invoke(target,args);
@@ -35,6 +38,7 @@ final class EzvizCloud {
     synchronized boolean add(String serial,String code)throws Exception{
         check();return Boolean.TRUE.equals(call(sdk,"addDevice",new Class<?>[]{String.class,String.class},serial,code));
     }
+    synchronized void stopPlayback(){stop();}
     synchronized void play(String serial,int channel,String code,SurfaceHolder holder,Handler handler)throws Exception{
         check();stop();
         player=call(sdk,"createPlayer",new Class<?>[]{String.class,int.class},serial,channel);

@@ -77,6 +77,9 @@ jobs:
         env:
           JAPZ_KEYSTORE_PASSWORD: ${{ secrets.JAPZ_ANDROID_KEYSTORE_PASSWORD }}
           JAPZ_SERVER_URL: ${{ vars.JAPZ_SERVER_URL }}
+          JAPZ_EZVIZ_APP_KEY: ${{ vars.JAPZ_EZVIZ_APP_KEY }}
+          JAPZ_EZVIZ_API_URL: ${{ vars.JAPZ_EZVIZ_API_URL }}
+          JAPZ_EZVIZ_AUTH_URL: ${{ vars.JAPZ_EZVIZ_AUTH_URL }}
         run: gradle --no-daemon :app:assembleRelease
       - name: Verify APK signature and name package
         run: |
