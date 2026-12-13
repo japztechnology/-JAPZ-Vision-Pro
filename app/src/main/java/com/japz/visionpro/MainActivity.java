@@ -350,7 +350,7 @@ public class MainActivity extends Activity {
     void quickCard(LinearLayout row,String glyph,String title,Runnable action){LinearLayout card=vertical();card.setGravity(Gravity.CENTER);card.setBackground(premium(false));card.setPadding(dp(4),dp(8),dp(4),dp(8));card.setContentDescription(title);card.addView(new LineIcon(glyph,GOLD),lp(dp(30),dp(30)));gap(card,7);TextView label=bold(title,12,WHITE);label.setGravity(Gravity.CENTER);card.addView(label);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(83),1);p.setMargins(dp(3),0,dp(3),0);row.addView(card,p);card.setOnClickListener(v->action.run());}
     void navigation(String active){gap(root,8);LinearLayout nav=horizontal();nav.setPadding(dp(5),dp(5),dp(5),dp(5));nav.setBackground(premium(false));String[] labels={"Devices","Events","Account"},icons={"⌂","◷","◎"};for(int i=0;i<labels.length;i++){String name=labels[i];boolean selectedTab=name.equals(active);LinearLayout item=vertical();item.setGravity(Gravity.CENTER);item.setBackground(selectedTab?premium(true):bg(0x00000000,0));item.setContentDescription(name);int color=selectedTab?BG:MUTED;item.addView(new LineIcon(icons[i],color),lp(dp(24),dp(24)));gap(item,3);TextView title=bold(name,12,color);title.setGravity(Gravity.CENTER);item.addView(title);nav.addView(item,new LinearLayout.LayoutParams(0,dp(54),1));item.setOnClickListener(v->{if(name.equals("Devices"))showHome();else if(name.equals("Events"))showEvents();else showAccount();});}root.addView(nav);}
     void addMenu(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("JAPZ • Quick actions").setItems(new String[]{"＋  Add device","▣  Scan QR code","▤  Create new space","◎  Share to Family & Guests"},(a,b)->{if(b==0)addDeviceOptions();else if(b==1)scanQr();else if(b==2)createSpace();else showSharing();}).setNegativeButton("Close",null).show();}
-    void addDeviceOptions(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Add device").setItems(new String[]{"Online devices — scan Wi-Fi","Check NVR IP — routed LAN / VPN","DVR / NVR — ONVIF service","IP camera / RTSP address"},(a,b)->{if(b==0)discoverOnvif();else if(b==1)checkNvrIp();else if(b==2)onvifLogin("http://");else editDevice(-1);}).setNegativeButton("Close",null).show();}
+    void addDeviceOptions(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Add device").setItems(new String[]{"Online devices — scan Wi-Fi","Check NVR IP — routed LAN / VPN","DVR / NVR — ONVIF service","Direct NVR — Hikvision / HiLook / Dahua","IP camera / RTSP address","Remote access via VPN — setup help"},(a,b)->{if(b==0)discoverOnvif();else if(b==1)checkNvrIp();else if(b==2)onvifLogin("http://");else if(b==3)directRecorder("");else if(b==4)editDevice(-1);else remoteAccessHelp();}).setNegativeButton("Close",null).show();}
     void showEvents(){if(!signedIn()){showLogin();return;}page="Events";replayUrl=null;live=false;full=false;reset();dashboardBackground();heading("Events","LOCAL ACTIVITY  /  THIS SESSION");LinearLayout bar=horizontal();rowButton(bar,"Refresh",this::showEvents);if(master())rowButton(bar,"Clear log",()->new AlertDialog.Builder(this).setTitle("Clear local activity?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->{events.clear();showEvents();}).show());root.addView(bar);gap(root,8);ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));list.addView(txt("Stream and connection activity • not motion detection alerts",12,MUTED));gap(list,8);if(events.isEmpty())menuLine(list,"No activity yet","Watch a camera or run a connection test",()->{});else for(String e:events){TextView t=txt(e,14,WHITE);t.setPadding(dp(12),dp(14),dp(12),dp(14));t.setBackground(bg(PANEL,0));list.addView(t);gap(list,7);}navigation("Events");}
     void menuLine(LinearLayout list,String name,String detail,Runnable action){LinearLayout row=horizontal();row.setPadding(dp(14),dp(13),dp(14),dp(13));row.setBackground(bg(PANEL,0xff38383c));LinearLayout words=vertical();words.addView(bold(name,16,WHITE));if(!detail.isEmpty())words.addView(txt(detail,12,MUTED));row.addView(words,new LinearLayout.LayoutParams(0,-2,1));row.addView(txt("›",25,GOLD));list.addView(row);gap(list,8);row.setOnClickListener(v->action.run());}
     void showAccount(){if(!signedIn()){showLogin();return;}page="Account";replayUrl=null;live=false;full=false;reset();dashboardBackground();heading(profileName(),(master()?"CUSTOMER ACCOUNT":"GUEST ACCOUNT")+"  •  JAPZ VISION PRO");ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -430,6 +430,82 @@ public class MainActivity extends Activity {
         android.app.ProgressDialog p=new android.app.ProgressDialog(this);p.setMessage(label);p.setCancelable(false);p.show();
         new Thread(()->{try{T result=job.run();runOnUiThread(()->{if(isFinishing()||isDestroyed()||(onlineMode&&CentralSession.current!=central))return;p.dismiss();done.accept(result);});}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;p.dismiss();String m=e instanceof java.io.IOException?e.getMessage():"Check device address, ONVIF login and network.";new AlertDialog.Builder(this).setTitle("Connection unsuccessful").setMessage(m==null?"Check network and camera permissions.":m.replaceAll("(?i)rtsp://[^\\s]+","[stream address]")).setPositiveButton("OK",null).show();});}}).start();
     }
+    void remoteAccessHelp(){
+        new AlertDialog.Builder(this).setTitle("Remote NVR access through VPN").setMessage("At the recorder location, configure a trusted router VPN or approved subnet gateway. Connect your phone to that VPN and use the NVR private IP. Direct ONVIF or RTSP does not need a manufacturer cloud account. Platform Access / Hik-Connect does not establish a route for JAPZ. Do not expose recorder service ports directly to the internet.").setPositiveButton("Check NVR IP",(a,b)->checkNvrIp()).setNeutralButton("Direct NVR",(a,b)->directRecorder("")).setNegativeButton("Close",null).show();
+    }
+    void directRecorder(String initial){
+        if(!masterOnly()||!signedIn())return;
+        LinearLayout f=vertical();f.setPadding(dp(20),dp(8),dp(20),dp(10));
+        Spinner brand=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Hikvision / HiLook","Dahua"});brand.setAdapter(choices);f.addView(brand);
+        EditText name=field(f,"Recorder name","Office NVR","",InputType.TYPE_CLASS_TEXT);
+        EditText ip=field(f,"Private NVR IP (LAN / VPN)","10.x.x.x",initial,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        EditText port=field(f,"RTSP port","554","554",InputType.TYPE_CLASS_NUMBER);
+        EditText count=field(f,"Number of channels (1–64)","8","8",InputType.TYPE_CLASS_NUMBER);
+        EditText user=field(f,"Device username","admin","admin",InputType.TYPE_CLASS_TEXT);
+        EditText pw=field(f,"Device password","Password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        CheckBox eye=new CheckBox(this);eye.setText("Show password");eye.setTextColor(WHITE);eye.setOnCheckedChangeListener((v,on)->{pw.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));pw.setSelection(pw.length());});f.addView(eye);
+        f.addView(txt("Use an authorized recorder on a trusted LAN or VPN. The listed channel addresses are configured, not discovered. Preview video before importing.",12,MUTED));
+        ScrollView sc=new ScrollView(this);sc.addView(f);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Direct NVR connection").setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();d.show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String host=ip.getText().toString().trim(),un=user.getText().toString(),pass=pw.getText().toString(),label=name.getText().toString().trim();
+            int p,n;
+            try{p=Integer.parseInt(port.getText().toString());n=Integer.parseInt(count.getText().toString());if(p<1||p>65535||n<1||n>64)throw new NumberFormatException();}
+            catch(NumberFormatException e){toast("Enter a valid RTSP port and channel count.");return;}
+            if(!Onvif.privateIp(host)||un.isEmpty()||un.contains(":")||pass.isEmpty()){toast("Enter the private NVR IP and device credentials.");return;}
+            boolean hik=brand.getSelectedItemPosition()==0;String group=(label.isEmpty()?(hik?"Hikvision":"Dahua"):label)+" ("+host+")";
+            ArrayList<Device> rows=new ArrayList<>();
+            String base="rtsp://"+host+":"+p,auth=Uri.encode(un)+":"+Uri.encode(pass)+"@"+host+":"+p;
+            for(int i=1;i<=n;i++){
+                String main=hik?"/Streaming/channels/"+(i*100+1):"/cam/realmonitor?channel="+i+"&subtype=0";
+                String sub=hik?"/Streaming/channels/"+(i*100+2):"/cam/realmonitor?channel="+i+"&subtype=1";
+                Device row=new Device("Channel "+i,"rtsp://"+auth+main);row.sub=base+sub;row.group=group;rows.add(row);
+            }
+            pw.setText("");d.dismiss();
+            work("Testing configured RTSP port…",()->{
+                try(java.net.Socket sock=new java.net.Socket()){sock.connect(new java.net.InetSocketAddress(host,p),2500);return true;}
+                catch(java.io.IOException e){return false;}
+            },reachable->{if(reachable)chooseDirectPreview(rows);else new AlertDialog.Builder(this).setTitle("RTSP port not reachable").setMessage("Check the NVR RTSP port, firewall and LAN/VPN route. Ping alone does not verify video access.").setPositiveButton("Edit connection",(x,y)->directRecorder(host)).setNegativeButton("Close",null).show();});
+        });
+    }
+    void chooseDirectPreview(ArrayList<Device> rows){
+        if(!masterOnly()||!signedIn())return;
+        String[] names=new String[rows.size()];for(int i=0;i<rows.size();i++)names[i]=rows.get(i).name;
+        new AlertDialog.Builder(this).setTitle("Preview configured channels").setItems(names,(a,b)->directPreview(rows,b)).setNegativeButton("Close",null).show();
+    }
+    void directPreview(ArrayList<Device> rows,int index){
+        if(!masterOnly()||!signedIn())return;
+        Device chosen=rows.get(index);
+        LinearLayout f=vertical();f.setPadding(dp(16),dp(8),dp(16),dp(12));
+        TextView state=txt("Connecting to live video…",13,GOLD);f.addView(state);
+        PlayerView view=new PlayerView(this);view.setUseController(false);f.addView(view,lp(-1,dp(210)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(chosen.name+" — live preview").setView(f).setNegativeButton("Close",null).setNeutralButton("Another channel",(a,b)->chooseDirectPreview(rows)).setPositiveButton("Import channels",(a,b)->importDirect(rows,index)).create();
+        ExoPlayer player=new ExoPlayer.Builder(this).build();players.add(player);view.setPlayer(player);
+        dialog.setOnDismissListener(d->{view.setPlayer(null);if(players.remove(player))player.release();});
+        dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        player.addListener(new Player.Listener(){
+            public void onRenderedFirstFrame(){if(dialog.isShowing()&&signedIn()&&players.contains(player)){state.setText("Live video verified");dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);}}
+            public void onPlayerError(PlaybackException e){if(dialog.isShowing()){state.setText("Preview failed. Verify device credentials, channel path and codec (H.264 recommended).");dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);}}
+        });
+        try{player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(chosen.url)));player.prepare();player.play();}
+        catch(Exception e){state.setText("Unable to start preview.");}
+    }
+    void importDirect(ArrayList<Device> rows,int verified){
+        if(!masterOnly()||!signedIn())return;
+        String[] names=new String[rows.size()];boolean[] checked=new boolean[rows.size()];checked[verified]=true;
+        for(int i=0;i<rows.size();i++)names[i]=rows.get(i).name+(i==verified?" — preview verified":" — not previewed");
+        new AlertDialog.Builder(this).setTitle("Select channels to save").setMultiChoiceItems(names,checked,(a,b,on)->checked[b]=on).setNegativeButton("Cancel",null).setPositiveButton("Import",(a,b)->{
+            if(!masterOnly()||!signedIn())return;
+            ArrayList<Device> original=new ArrayList<>(devices);int added=0;
+            for(int i=0;i<checked.length;i++)if(checked[i]){
+                Device row=rows.get(i);boolean exists=false;for(Device old:devices)if(old.url.equals(row.url)){exists=true;break;}
+                if(!exists){devices.add(row);added++;}
+            }
+            if(added==0){toast("No new channels selected.");return;}
+            if(!save()){devices.clear();devices.addAll(original);return;}
+            showHome();toast(added+" channels saved. Unpreviewed channels still need verification.");
+        }).show();
+    }
     void checkNvrIp(){
         if(!masterOnly())return;
         LinearLayout f=vertical();f.setPadding(dp(20),dp(10),dp(20),dp(10));
@@ -439,7 +515,7 @@ public class MainActivity extends Activity {
             String host=ip.getText().toString().trim();if(!Onvif.privateIp(host)){toast("Enter a valid private IPv4 address.");return;}
             work("Checking reachable device services…",()->Onvif.reachablePorts(host),ports->{
                 String status=ports.isEmpty()?"No tested ports reachable. Check routing, firewall and the actual NVR IP.":"Reachable services: "+ports+". Device type not verified.";
-                new AlertDialog.Builder(this).setTitle(host).setMessage(status).setNegativeButton("Close",null).setNeutralButton("Manual RTSP",(x,y)->editDevice(-1,"rtsp://"+host+":554/")).setPositiveButton("Connect ONVIF",(x,y)->onvifLogin((ports.contains(443)&&!ports.contains(80)?"https://":"http://")+host+"/onvif/device_service")).show();
+                new AlertDialog.Builder(this).setTitle(host).setMessage(status).setNegativeButton("Close",null).setNeutralButton("Direct NVR",(x,y)->directRecorder(host)).setPositiveButton("Connect ONVIF",(x,y)->onvifLogin((ports.contains(443)&&!ports.contains(80)?"https://":"http://")+host+"/onvif/device_service")).show();
             });
         }).show();
     }
