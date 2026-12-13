@@ -474,21 +474,26 @@ public class MainActivity extends Activity {
         String[] names=new String[rows.size()];for(int i=0;i<rows.size();i++)names[i]=rows.get(i).name;
         new AlertDialog.Builder(this).setTitle("Preview configured channels").setItems(names,(a,b)->directPreview(rows,b)).setNegativeButton("Close",null).show();
     }
-    void directPreview(ArrayList<Device> rows,int index){
+    void directPreview(ArrayList<Device> rows,int index){directPreview(rows,index,true);}
+    void directPreview(ArrayList<Device> rows,int index,boolean substream){
         if(!masterOnly()||!signedIn())return;
         Device chosen=rows.get(index);
         LinearLayout f=vertical();f.setPadding(dp(16),dp(8),dp(16),dp(12));
-        TextView state=txt("Connecting to live video…",13,GOLD);f.addView(state);
+        TextView state=txt("Connecting to "+(substream?"substream (H.264 recommended)":"main stream")+"…",13,GOLD);f.addView(state);
+        f.addView(button(substream?"Try main stream":"Try substream",()->{}));
+        Button switchStream=(Button)f.getChildAt(f.getChildCount()-1);
         PlayerView view=new PlayerView(this);view.setUseController(false);f.addView(view,lp(-1,dp(210)));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(chosen.name+" — live preview").setView(f).setNegativeButton("Close",null).setNeutralButton("Another channel",(a,b)->chooseDirectPreview(rows)).setPositiveButton("Import channels",(a,b)->importDirect(rows,index)).create();
         ExoPlayer player=new ExoPlayer.Builder(this).build();players.add(player);view.setPlayer(player);
-        dialog.setOnDismissListener(d->{view.setPlayer(null);if(players.remove(player))player.release();});
-        dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        switchStream.setOnClickListener(v->{dialog.dismiss();directPreview(rows,index,!substream);});
+        Runnable timeout=()->{if(dialog.isShowing()&&players.contains(player)&&!dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled()){state.setText("No video received after 15 seconds. Try the other stream or another active channel; check NVR permissions and H.264 settings.");}};
+        dialog.setOnDismissListener(d->{handler.removeCallbacks(timeout);view.setPlayer(null);if(players.remove(player))player.release();});
+        dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);handler.postDelayed(timeout,15000);
         player.addListener(new Player.Listener(){
-            public void onRenderedFirstFrame(){if(dialog.isShowing()&&signedIn()&&players.contains(player)){state.setText("Live video verified");dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);}}
-            public void onPlayerError(PlaybackException e){if(dialog.isShowing()){state.setText("Preview failed. Verify device credentials, channel path and codec (H.264 recommended).");dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);}}
+            public void onRenderedFirstFrame(){if(dialog.isShowing()&&signedIn()&&players.contains(player)){handler.removeCallbacks(timeout);state.setText((substream?"Substream":"Main stream")+" live video verified");dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);}}
+            public void onPlayerError(PlaybackException e){if(dialog.isShowing()){handler.removeCallbacks(timeout);state.setText(rtspDiagnostic(e));dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);}}
         });
-        try{player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(chosen.url)));player.prepare();player.play();}
+        try{player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(substream?substreamFor(chosen):chosen.url)));player.prepare();player.play();}
         catch(Exception e){state.setText("Unable to start preview.");}
     }
     void importDirect(ArrayList<Device> rows,int verified){
@@ -591,7 +596,23 @@ public class MainActivity extends Activity {
 
     boolean validRtsp(Uri u){return "rtsp".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null&&!u.getHost().isEmpty()&&u.getFragment()==null&&u.getPort()!=0&&u.getPort()<=65535&&!u.toString().matches(".*\\s.*");}
     void gridPicker(){if(!signedIn())return;String[] labels={"1 camera","4 cameras","9 cameras","16 cameras (experimental)"};int[] sizes={1,4,9,16};new AlertDialog.Builder(this).setTitle("Live grid layout").setItems(labels,(a,b)->{count=sizes[b];if(count>=9)lowBandwidth=true;showLive();}).setNegativeButton("Cancel",null).show();}
-    String streamFor(Device d){if(count==1||!lowBandwidth||d.sub.isEmpty())return d.url;Uri main=Uri.parse(d.url),sub=Uri.parse(d.sub);String auth=main.getEncodedUserInfo();return auth==null?sub.toString():sub.buildUpon().encodedAuthority(auth+"@"+sub.getEncodedAuthority()).build().toString();}
+    String substreamFor(Device d){
+        if(d.sub.isEmpty())return d.url;
+        Uri main=Uri.parse(d.url),sub=Uri.parse(d.sub);
+        if(!validRtsp(sub)||sub.getUserInfo()!=null||!main.getHost().equalsIgnoreCase(sub.getHost()))return d.url;
+        String auth=main.getEncodedUserInfo();return auth==null?sub.toString():sub.buildUpon().encodedAuthority(auth+"@"+sub.getEncodedAuthority()).build().toString();
+    }
+    String streamFor(Device d){return lowBandwidth?substreamFor(d):d.url;}
+    String rtspDiagnostic(PlaybackException error){
+        StringBuilder detail=new StringBuilder();Throwable cause=error;
+        for(int i=0;cause!=null&&i<6;i++,cause=cause.getCause()){detail.append(" ").append(cause.getMessage());}
+        String m=detail.toString().toLowerCase(Locale.ROOT);
+        if(m.contains("401")||m.contains("403")||m.contains("unauthorized")||m.contains("authentication"))return "Recorder rejected authentication or permissions. Check NVR device username/password and live-view permission. Avoid repeated incorrect attempts.";
+        if(m.contains("404")||m.contains("not found"))return "Stream not found. Try another active channel or the other stream.";
+        if(m.contains("h265")||m.contains("hevc")||m.contains("unsupported")||m.contains("decoder")||m.contains("format"))return "Unsupported video format. Try a channel configured for H.264 or H.264 substream.";
+        if(m.contains("timeout")||m.contains("timed out")||m.contains("unreachable")||m.contains("refused"))return "Network/RTSP connection failed. Check service port, firewall and LAN/VPN route.";
+        return "Video could not start ("+error.getErrorCodeName()+"). Try another active channel or H.264 stream; check recorder credentials.";
+    }
     static final int QR_IMAGE=73;
     void scanQr(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Scan camera QR").setItems(new String[]{"Scan with camera","Choose QR image from gallery","Enter connection address manually","Discover cameras on Wi-Fi"},(d,w)->{if(w==0){try{new com.google.zxing.integration.android.IntentIntegrator(this).setCaptureActivity(QrCaptureActivity.class).setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE).setPrompt("Align camera QR in the frame").setBeepEnabled(false).setOrientationLocked(false).initiateScan();}catch(Exception e){toast("Camera scanner unavailable. Try a saved QR image.");}}else if(w==1){try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,QR_IMAGE);}catch(Exception e){toast("Image picker unavailable.");}}else if(w==2)editDevice(-1);else discoverOnvif();}).setNegativeButton("Cancel",null).show();}
     String decodeQrImage(Uri uri)throws Exception{
