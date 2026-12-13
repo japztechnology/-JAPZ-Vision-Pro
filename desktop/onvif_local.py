@@ -154,11 +154,32 @@ def candidate_ports(ip,source,cancel,ports=(554,8554,8000,37777)):
                 if sock.connect_ex((ip,port))==0:open_ports.append(port)
         except OSError:continue
     return open_ports
+def rtsp_ports(ip,preferred,cancel):
+    """Confirm a protocol response, not just an open TCP port; no credentials sent."""
+    if not local_ip(ip):raise ValueError("Private recorder IP required")
+    results=[]
+    for port in dict.fromkeys((preferred,554,10554,8554)):
+        if cancel.is_set():break
+        if not 1<=port<=65535:continue
+        try:
+            with socket.create_connection((ip,port),timeout=1.1) as conn:
+                conn.settimeout(1.3)
+                conn.sendall(("OPTIONS rtsp://"+ip+":"+str(port)+"/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: JAPZ-Vision-Pro\r\n\r\n").encode("ascii"))
+                line=b""
+                while len(line)<256 and b"\n" not in line:
+                    block=conn.recv(256-len(line))
+                    if not block:break
+                    line+=block
+                import re
+                if re.fullmatch(rb"RTSP/1\.[01] [1-5][0-9]{2}[^\r\n]*\r?",line.split(b"\n",1)[0]):results.append(port)
+        except OSError:continue
+    return results
+
 def check_device_ip(ip,cancel):
     """Check only the explicitly entered private device IP, using Windows routing."""
     ip=local_ip(ip)
     if not ip:raise ValueError("Enter the actual private NVR or camera IP.")
-    ports=candidate_ports(ip,None,cancel,(80,443,554,8554,8000,37777))
+    ports=candidate_ports(ip,None,cancel,(80,443,554,10554,8554,8000,37777))
     if not ports:return []
     return [{"ip":ip,"endpoint":"http://"+ip+"/onvif/device_service","name":"Manually checked device","hardware":"Not verified","kind":"Candidate","status":"Reachable service; unverified","ports":", ".join(map(str,ports))}]
 def discover(cancel,adapter=None,include_candidates=False,progress=None):

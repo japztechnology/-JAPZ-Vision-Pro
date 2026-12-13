@@ -38,7 +38,7 @@ jobs:
           "$hash  JAPZ-Vision-Pro-Windows.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-Windows-10.23
+          name: JAPZ-Vision-Pro-Windows-10.24
           path: |
             dist/JAPZ-Vision-Pro-Windows.exe
             dist/SHA256SUMS.txt
@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-Windows-10.23
+          name: JAPZ-Vision-Pro-Windows-10.24
           path: release
       - name: Publish separate Windows release
         env:
@@ -59,7 +59,7 @@ jobs:
         run: |
           cd release
           sha256sum -c SHA256SUMS.txt
-          gh release create windows-v10.23 JAPZ-Vision-Pro-Windows.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro Windows 10.23" --latest=false --notes "Portable Windows-only executable. Mandatory JAPZ customer account login, OTP password recovery, account-scoped encrypted camera library, 1/4/9/16/25/36/64-channel layouts, stream quality selection, automatic reconnect, saved layouts, camera rotation, connection history and opt-in Windows sleep prevention. Playback and snapshots. Startup Windows-only update checks, five-minute rechecks, checksum-verified update to canonical installed EXE, independent updater launch, native Windows curl HTTPS fallback, matching feed SHA-256 recovery, and local diagnostic log. User confirmation required. Actual approved cinematic artwork, compact centered 1040x640 maximum initial login window, screen work-area fit, rounded silver-bordered centered control-room authentication pages, original logo, actual editable rounded input fields, password eye, gold account banner and outlined utility buttons, independent opt-in remembered username and password encrypted with current-user Windows DPAPI, masked password prefill, explicit sign in, deletion when unchecked or password reset, Wi-Fi/Ethernet adapter-specific ONVIF discovery, bounded local CCTV port candidates (unverified), show received ONVIF responses from other private subnets and explicit single-device routed connectivity check, authenticated Media1 profile selection, iVMS-style split device management tables, opt-in 60-second ONVIF refresh, optional official Hikvision SDK authentication (user-supplied runtime; RTSP video), Add and New, group import, explicit ONVIF and Hikvision/HiLook/Dahua RTSP selection, and live preview, read-only Hikvision-family SADP discovery with reported model, activation and channel capacity, configured service-port test and LAN/VPN remote access guidance, manual IP/RTSP fallback, subtle login animation, and grouped live monitoring dashboard, camera inspector, actual stream status, branded desktop confirmation. Optional per-user desktop setup with original JAPZ icon and stable update location. Online backend required. Unsigned EXE; physical camera and Windows user acceptance testing remain pending. Android releases unchanged."
+          gh release create windows-v10.24 JAPZ-Vision-Pro-Windows.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro Windows 10.24" --latest=false --notes "Portable Windows-only executable. Mandatory JAPZ customer account login, OTP password recovery, account-scoped encrypted camera library, 1/4/9/16/25/36/64-channel layouts, stream quality selection, automatic reconnect, saved layouts, camera rotation, connection history and opt-in Windows sleep prevention. Playback and snapshots. Startup Windows-only update checks, five-minute rechecks, checksum-verified update to canonical installed EXE, independent updater launch, native Windows curl HTTPS fallback, matching feed SHA-256 recovery, and local diagnostic log. User confirmation required. Actual approved cinematic artwork, compact centered 1040x640 maximum initial login window, screen work-area fit, rounded silver-bordered centered control-room authentication pages, original logo, actual editable rounded input fields, password eye, gold account banner and outlined utility buttons, independent opt-in remembered username and password encrypted with current-user Windows DPAPI, masked password prefill, explicit sign in, deletion when unchecked or password reset, Wi-Fi/Ethernet adapter-specific ONVIF discovery, bounded local CCTV port candidates (unverified), show received ONVIF responses from other private subnets and explicit single-device routed connectivity check, authenticated Media1 profile selection, iVMS-style split device management tables, opt-in 60-second ONVIF refresh, optional official Hikvision SDK authentication (user-supplied runtime; RTSP video), Add and New, group import, explicit ONVIF and Hikvision/HiLook/Dahua RTSP selection, and live preview, read-only Hikvision-family SADP discovery with reported model, activation and channel capacity, configured service-port test and credential-free RTSP protocol detection on selected private recorder and LAN/VPN remote access guidance, manual IP/RTSP fallback, subtle login animation, and grouped live monitoring dashboard, camera inspector, actual stream status, branded desktop confirmation. Optional per-user desktop setup with original JAPZ icon and stable update location. Online backend required. Unsigned EXE; physical camera and Windows user acceptance testing remain pending. Android releases unchanged."
       - name: Publish Windows update manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           digest=$(awk 'NR==1{print $1}' release/SHA256SUMS.txt)
-          jq -n --arg tag "windows-v10.23" --arg digest "$digest" '{tag:$tag,asset:"JAPZ-Vision-Pro-Windows.exe",sha256:$digest}' > windows-update.json
+          jq -n --arg tag "windows-v10.24" --arg digest "$digest" '{tag:$tag,asset:"JAPZ-Vision-Pro-Windows.exe",sha256:$digest}' > windows-update.json
           content=$(base64 -w0 windows-update.json)
           old=$(gh api "repos/$GITHUB_REPOSITORY/contents/windows-update.json?ref=windows-update-channel" --jq .sha)
-          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/windows-update.json" -f message="Publish verified Windows 10.23 update feed" -f branch=windows-update-channel -f sha="$old" -f content="$content"
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/windows-update.json" -f message="Publish verified Windows 10.24 update feed" -f branch=windows-update-channel -f sha="$old" -f content="$content"

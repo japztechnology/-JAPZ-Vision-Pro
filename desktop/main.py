@@ -20,7 +20,7 @@ import hik_sdk
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.23"
+VERSION="10.24"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -1062,6 +1062,7 @@ class DiscoveryWizard:
         ttk.Button(sdkrow,text="Select official Hikvision SDK folder",command=self.choose_sdk).pack(side="left")
         ttk.Button(sdkrow,text="Get SDK",command=lambda:webbrowser.open("https://pro-av.hikvision.com/en/support/tools/hitools/clc33f9cd4117c753a/")).pack(side="left",padx=5)
         self.sdk_note=tk.Label(sdkrow,text="SDK selected" if self.sdk_folder else "Optional SDK not selected",bg=PANEL,fg=MUTED);self.sdk_note.pack(side="left",padx=5)
+        ttk.Button(sdkrow,text="Find RTSP port",command=self.find_rtsp_port).pack(side="left",padx=5)
         self.method.bind("<<ComboboxSelected>>",lambda _:self.change_method())
         if device and device.get("kind")=="SADP":
             self.method.current(1);self.change_method()
@@ -1070,9 +1071,23 @@ class DiscoveryWizard:
         self.action("Cancel",self.show_scan,side="left");self.action("Add and new",lambda:self.connect_method(True));self.action("Add / preview",self.connect_method,True)
         self.status.config(text="ONVIF uses the web service port (usually 80/443). Direct RTSP usually uses 554. Enter the device's own credentials.")
     def change_method(self):
-        mode=self.method.current();vendor=mode in (1,2);entry=self.entries["port"];entry.delete(0,"end");entry.insert(0,"8000" if mode==3 else "554" if vendor else ("443" if self.secure.get() else "80"))
+        mode=self.method.current();vendor=mode in (1,2);entry=self.entries["port"];entry.delete(0,"end");entry.insert(0,str((self.device or {}).get("sdk_port",8000)) if mode==3 else "554" if vendor else ("443" if self.secure.get() else "80"))
         self.port_label.config(text="SDK port" if mode==3 else "RTSP port" if vendor else "ONVIF port")
         self.status.config(text="SDK mode authenticates on the SDK port and uses RTSP for video. Select the official 64-bit SDK folder." if mode==3 else "Direct RTSP: enter the actual channel count; preview verifies video." if vendor else "ONVIF: enable the service and use an authorized ONVIF account.")
+    def find_rtsp_port(self):
+        if self.busy:return
+        ip=onvif_local.local_ip(self.entries["ip"].get().strip())
+        key="port" if self.method.current() in (1,2) else "rtsp"
+        try:
+            preferred=int(self.entries[key].get())
+            if not 1<=preferred<=65535:raise ValueError()
+        except ValueError:self.status.config(text="Enter a valid video port.");return
+        if not ip:self.status.config(text="Enter the private recorder IP first.");return
+        self.busy=True;self.progress.start(14);self.status.config(text="Checking RTSP protocol on the selected recorder…")
+        def work():
+            try:self.events.put(("rtspports",(key,onvif_local.rtsp_ports(ip,preferred,self.cancel))))
+            except Exception:self.events.put(("error","RTSP service test failed."))
+        threading.Thread(target=work,daemon=True).start()
     def remote_help(self):
         messagebox.showinfo("Remote NVR access","On the recorder site, use a trusted router VPN or an approved subnet gateway. Connect this Windows PC to that VPN, then enter the NVR's private IP and actual service port. No manufacturer cloud account is needed for this method.\n\nPlatform Access / Hik-Connect alone does not create a route for JAPZ. Do not expose NVR HTTP, RTSP or SDK ports directly to the internet.",parent=self.win)
     def test_connection(self):
@@ -1228,6 +1243,15 @@ class DiscoveryWizard:
                     if not known:self.found=[d for d in self.found if d["ip"]!=ip]+rows
                     self.refresh_online();self.status.config(text="Device service reachable at "+ip+". Select the row to connect. Device type is not verified.")
                 else:self.status.config(text="No tested CCTV/web service reachable at "+ip+". Check routing, firewall, actual device address and service ports.")
+            elif kind=="rtspports":
+                self.busy=False;self.progress.stop();key,ports=result
+                if ports:
+                    from tkinter import simpledialog
+                    selection=simpledialog.askinteger("Select RTSP video port","RTSP service confirmed on "+", ".join(map(str,ports))+". Choose a reported port:",initialvalue=ports[0],minvalue=1,maxvalue=65535,parent=self.win)
+                    if selection in ports:
+                        self.entries[key].delete(0,"end");self.entries[key].insert(0,str(selection));self.status.config(text="RTSP port "+str(selection)+" selected. Preview to verify login and video.")
+                    else:self.status.config(text="No port changed.")
+                else:self.status.config(text="No standard RTSP response on the configured port, 554, 10554 or 8554. Verify NVR configuration.")
             elif kind=="connecttest":
                 self.busy=False;self.progress.stop();ports,reachable=result
                 self.status.config(text="; ".join(str(p)+(": reachable" if p in reachable else ": not reachable") for p in ports)+". "+("Port access verified only; connect and preview to test login/video." if len(reachable)==len(ports) else "Check the configured service, firewall and LAN/VPN route."))
@@ -1642,7 +1666,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.23")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.24")==version_tuple(VERSION)
         sample=b"<ProbeMatch><Uuid>test</Uuid><Types>inquiry</Types><IPv4Address>10.0.0.2</IPv4Address><DeviceDescription>Test NVR</DeviceDescription><Activated>true</Activated><DigitalChannelNum>64</DigitalChannelNum></ProbeMatch>"
         assert onvif_local.sadp_response(sample,"10.0.0.2","test")["count"]==64
         assert onvif_local.sadp_response(sample,"10.0.0.3","test") is None
