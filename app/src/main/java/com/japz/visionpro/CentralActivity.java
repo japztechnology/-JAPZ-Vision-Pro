@@ -1,15 +1,15 @@
 package com.japz.visionpro;
 import android.app.*;import android.os.*;import android.content.*;import android.graphics.Typeface;import android.graphics.drawable.GradientDrawable;import android.text.InputType;import android.view.*;import android.widget.*;import org.json.JSONObject;
 public final class CentralActivity extends Activity {
- final int GOLD=0xffefc86c,BG=0xff101114,WHITE=0xfff7f4ed,MUTED=0xffb6b4b0;
+ final int GOLD=0xfff2c75c,BG=0xff090909,WHITE=0xfff7f4ed,MUTED=0xffb6b4b0;
  EditText email,password,name,confirm,otp; CheckBox enableFingerprint; Button submit; TextView status; String lastAddress=""; boolean busy=false,local=false,autoFingerprint=false,autoAttempted=false; String mode="login";
  int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
- GradientDrawable surface(boolean gold){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,gold?new int[]{0xffffe69e,0xffd6a13d}:new int[]{0xff1b2027,0xff12151b});d.setCornerRadius(dp(gold?18:14));d.setStroke(dp(1),gold?0xffcda454:0xff414247);return d;}
+ GradientDrawable surface(boolean gold){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,gold?new int[]{0xffffe89b,0xfff4bf44,0xffb4771d}:new int[]{0xff202020,0xff111111});d.setCornerRadius(dp(gold?18:14));d.setStroke(dp(1),gold?0xfff9d16f:0xff71634d);return d;}
  GradientDrawable rounded(int color,int stroke,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));d.setStroke(dp(1),stroke);return d;}
  void link(LinearLayout l,String label,Runnable action){TextView t=text(label,14,GOLD);t.setGravity(Gravity.CENTER);t.setMinHeight(dp(48));t.setPadding(dp(8),dp(8),dp(8),dp(8));t.setClickable(true);t.setFocusable(true);t.setOnClickListener(v->{if(!busy)action.run();});l.addView(t,new LinearLayout.LayoutParams(-1,-2));}
  void fingerprintCard(LinearLayout l){boolean enabled=BiometricAccess.enabled(this),available=BiometricAccess.available(this);
-  LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(14),dp(12),dp(14),dp(12));row.setBackground(rounded(0xff171d25,0xff79613a,20));row.setClickable(true);row.setFocusable(true);
+  LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(14),dp(12),dp(14),dp(12));row.setBackground(rounded(0xff171717,0xffa17a35,20));row.setClickable(true);row.setFocusable(true);
   ImageView fp=new ImageView(this);fp.setImageResource(R.drawable.ic_auth_fingerprint);fp.setPadding(dp(10),dp(10),dp(10),dp(10));fp.setBackground(rounded(0xff30291c,0xffa07a3d,32));fp.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(fp,new LinearLayout.LayoutParams(dp(58),dp(58)));
   LinearLayout labels=new LinearLayout(this);labels.setOrientation(1);labels.setPadding(dp(14),0,dp(8),0);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));TextView title=text("Fingerprint unlock",16,WHITE);title.setTypeface(null,Typeface.BOLD);labels.addView(title);labels.addView(text(enabled&&available?"Authenticate automatically when reopened":available?"Set up after password sign-in":"Requires an enrolled strong biometric",12,MUTED));TextView arrow=text("›",26,GOLD);row.addView(arrow);
   row.setContentDescription("Fingerprint unlock. "+(enabled&&available?"Ready":available?"Setup required":"Device enrollment required"));
@@ -40,19 +40,19 @@ public final class CentralActivity extends Activity {
  void switchMode(String next){autoFingerprint=false;String address=email==null?lastAddress:email.getText().toString();render(next,address);}
  void render(String next,String address){
   mode=next;lastAddress=address;email=null;name=null;password=null;confirm=null;otp=null;enableFingerprint=null;
-  ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff18212b,0xff101318,0xff231b12}));
+  ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff090909,0xff17130d,0xff090909}));
   LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setGravity(Gravity.CENTER_HORIZONTAL);l.setPadding(dp(22),dp(14),dp(22),dp(24));sc.addView(l,new ScrollView.LayoutParams(-1,-2));
   androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);setContentView(sc);
   androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(sc,(v,i)->{androidx.core.graphics.Insets b=i.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()|androidx.core.view.WindowInsetsCompat.Type.displayCutout()),im=i.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime());v.setPadding(b.left,b.top,b.right,Math.max(b.bottom,im.bottom));return i;});androidx.core.view.ViewCompat.requestApplyInsets(sc);
   boolean registration=mode.equals("register"),sign=mode.equals("login"),fingerprint=mode.equals("fingerprint"),reset=mode.equals("forgot"),verifyCode=mode.equals("reset");
-  LinearLayout brand=new LinearLayout(this);brand.setOrientation(1);brand.setGravity(Gravity.CENTER);brand.setPadding(dp(12),dp(12),dp(12),dp(14));l.addView(brand,new LinearLayout.LayoutParams(-1,-2));
-  ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.japz_brand);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);logo.setContentDescription("JAPZ Vision Pro");brand.addView(logo,new LinearLayout.LayoutParams(dp(90),dp(90)));gap(brand,4);
-  TextView wordmark=text("JAPZ VISION PRO",24,GOLD);wordmark.setTypeface(null,Typeface.BOLD);wordmark.setLetterSpacing(.07f);wordmark.setGravity(Gravity.CENTER);brand.addView(wordmark);gap(brand,6);
-  TextView eyebrow=text("SMART SURVEILLANCE  /  PRIVATE ACCESS",10,MUTED);eyebrow.setLetterSpacing(.08f);eyebrow.setGravity(Gravity.CENTER);brand.addView(eyebrow);gap(l,12);
-  LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(20),dp(22),dp(20),dp(18));card.setBackground(rounded(0xff12171e,0xff41484f,26));l.addView(card,new LinearLayout.LayoutParams(-1,-2));
+  LinearLayout brand=new LinearLayout(this);brand.setOrientation(1);brand.setGravity(Gravity.CENTER);brand.setPadding(dp(8),dp(4),dp(8),dp(6));l.addView(brand,new LinearLayout.LayoutParams(-1,-2));
+  ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.japz_brand);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);logo.setContentDescription("JAPZ Vision Pro");int brandSize=sign?Math.min(220,Math.max(144,getResources().getDisplayMetrics().heightPixels*26/100*160/getResources().getDisplayMetrics().densityDpi)):fingerprint?124:100;brand.addView(logo,new LinearLayout.LayoutParams(dp(brandSize),dp(brandSize)));gap(brand,4);
+  TextView wordmark=text("JAPZ Vision Pro",26,GOLD);wordmark.setTypeface(null,Typeface.BOLD);wordmark.setLetterSpacing(.025f);wordmark.setGravity(Gravity.CENTER);brand.addView(wordmark);gap(brand,6);
+  TextView eyebrow=text("SECURE VIDEO MONITORING",11,WHITE);eyebrow.setLetterSpacing(.08f);eyebrow.setGravity(Gravity.CENTER);brand.addView(eyebrow);gap(l,12);
+  LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(20),dp(22),dp(20),dp(18));card.setBackground(rounded(0xff151515,0xff957238,24));l.addView(card,new LinearLayout.LayoutParams(-1,-2));
   TextView step=text(fingerprint?"BIOMETRIC ACCESS":sign?"PASSWORD SIGN-IN":registration?"NEW ACCOUNT":reset?"RECOVERY  /  01":verifyCode?"RECOVERY  /  02":"EMAIL VERIFICATION",11,GOLD);step.setLetterSpacing(.13f);step.setTypeface(null,Typeface.BOLD);card.addView(step);gap(card,8);
-  TextView headline=text(fingerprint?"Unlock workspace":sign?"Welcome back.":registration?"Create your account":reset?"Reset password":verifyCode?"Verify your code":"Verify your email",29,WHITE);headline.setTypeface(null,Typeface.BOLD);card.addView(headline);gap(card,6);
-  TextView caption=text(fingerprint?"Authenticate with your enrolled fingerprint.":sign?"Sign in with username and password.":registration?"Create your JAPZ account.":reset?"We will email a six-digit security code.":verifyCode?"Enter your code and create a new password.":"Request another verification email.",14,MUTED);card.addView(caption);gap(card,22);
+  TextView headline=text(fingerprint?"Unlock workspace":sign?"Welcome back":registration?"Create your account":reset?"Reset password":verifyCode?"Verify your code":"Verify your email",29,WHITE);headline.setTypeface(null,Typeface.BOLD);card.addView(headline);gap(card,6);
+  TextView caption=text(fingerprint?"Authenticate with your enrolled fingerprint.":sign?"Sign in with username and password.":registration?"Create your JAPZ account.":reset?"We will email a six-digit security code.":verifyCode?"Enter your code and create a new password.":"Request another verification email.",14,MUTED);card.addView(caption);gap(card,14);
   if(fingerprint){
    ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.ic_auth_fingerprint);mark.setPadding(dp(24),dp(24),dp(24),dp(24));mark.setBackground(rounded(0xff30291c,0xffa07a3d,60));mark.setContentDescription("Fingerprint authentication");
    LinearLayout.LayoutParams fpLayout=new LinearLayout.LayoutParams(dp(112),dp(112));fpLayout.gravity=Gravity.CENTER_HORIZONTAL;card.addView(mark,fpLayout);gap(card,20);
@@ -71,11 +71,12 @@ public final class CentralActivity extends Activity {
    submit=button(card,sign?"Sign in":registration?"Create my account":verifyCode?"Verify & reset password":reset?"Send OTP":"Send email",this::perform,true);
    if(sign){
     link(card,"Forgot password?",()->switchMode("forgot"));
-    if(BiometricAccess.enabled(this)&&BiometricAccess.available(this)){gap(l,12);heading(l,"OR",12,MUTED);gap(l,8);fingerprintCard(l);}
+    if(BiometricAccess.available(this)){gap(l,12);fingerprintCard(l);}
     link(l,"Create a new account",()->switchMode("register"));link(l,"Resend verification email",()->switchMode("resend"));
    }else{if(verifyCode)link(card,"Request another code",()->switchMode("forgot"));link(l,"Back to sign in",()->switchMode("login"));}
   }
   if(sign&&Vault.legacyAccountPresent(this)){TextView legacy=text("Existing account? Use your original email and password to activate it online.",12,MUTED);legacy.setGravity(Gravity.CENTER);l.addView(legacy);}
+  if(sign){gap(l,10);LinearLayout features=new LinearLayout(this);features.setOrientation(0);features.setGravity(Gravity.CENTER);for(String item:new String[]{"Live view","Playback","Devices","Monitoring"}){TextView t=text(item,11,GOLD);t.setGravity(Gravity.CENTER);t.setPadding(dp(3),dp(10),dp(3),dp(10));t.setBackground(rounded(0xff171717,0xff65502e,10));LinearLayout.LayoutParams f=new LinearLayout.LayoutParams(0,-2,1);f.setMargins(dp(2),0,dp(2),0);features.addView(t,f);}l.addView(features,new LinearLayout.LayoutParams(-1,-2));}
   gap(l,10);TextView foot=text("SECURE CONNECTION  ·  PRIVATE CAMERA WORKSPACE",10,MUTED);foot.setGravity(Gravity.CENTER);foot.setLetterSpacing(.06f);l.addView(foot);
   if(android.animation.ValueAnimator.areAnimatorsEnabled()){brand.setAlpha(0f);brand.animate().alpha(1f).setDuration(260).start();card.setAlpha(0f);card.setTranslationY(dp(20));card.animate().alpha(1f).translationY(0f).setStartDelay(70).setDuration(380).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();}l.setFocusableInTouchMode(true);l.requestFocus();
  }
