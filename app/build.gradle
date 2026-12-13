@@ -12,7 +12,7 @@ android {
     buildFeatures { buildConfig true }
     namespace 'com.japz.visionpro'
     compileSdk 35
-    defaultConfig { applicationId 'com.japz.visionpro'; minSdk 26; targetSdk 35; versionCode 43; versionName '13.17'; buildConfigField 'String', 'EZVIZ_APP_KEY', '"' + ezvizKey + '"'; buildConfigField 'String', 'JAPZ_SERVER_URL', '"' + japzServer + '"' }
+    defaultConfig { applicationId 'com.japz.visionpro'; minSdk 26; targetSdk 35; versionCode 44; versionName '13.18'; buildConfigField 'String', 'EZVIZ_APP_KEY', '"' + ezvizKey + '"'; buildConfigField 'String', 'JAPZ_SERVER_URL', '"' + japzServer + '"' }
     signingConfigs {
         release {
             if (System.getenv('JAPZ_KEYSTORE_PATH')) {
