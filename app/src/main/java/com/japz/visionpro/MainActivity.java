@@ -371,6 +371,7 @@ public class MainActivity extends Activity {
         addTile(list,dialog,"▣","Scan QR code","Use the camera to scan the device label",this::startQrCamera);
         addTile(list,dialog,"◎","Online devices","Find cameras and NVRs on your Wi-Fi",this::discoverOnvif);
         addTile(list,dialog,"＋","IP address / port","Enter device IP, username and password",()->directRecorder(""));
+        addTile(list,dialog,"☁","JAPZ Private Cloud","Connect a private JAPZ video gateway over Tailscale",this::addJapzGateway);
         addTile(list,dialog,"☁","Cloud / serial number","EZVIZ cloud developer connection or Hik-Connect setup",()->cloudProviders(""));
         addTile(list,dialog,"#","Serial number","Enter the serial printed on your device",this::manualSerial);
         addTile(list,dialog,"▤","QR image","Choose a saved QR code from gallery",this::pickQrImage);
@@ -1154,6 +1155,47 @@ public class MainActivity extends Activity {
             try(java.net.Socket sock=new java.net.Socket()){sock.connect(new java.net.InetSocketAddress(host,port),4000);return true;}catch(java.io.IOException ex){return false;}
         },ok->{if(!master()||!signedIn())return;AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(ok?"Video port reachable":"Recorder unreachable").setMessage("Network: "+network+"\nRecorder: "+host+":"+port+"\n\n"+(ok?"TCP route works. Open a camera to verify actual video and login.":"Connect the authorized VPN and check the site gateway, approved routes and firewall. Do not expose the recorder port to the public internet.")).setNegativeButton("Close",null);
             if(ok)b.setPositiveButton("View camera",(x,y)->{ArrayList<Integer> current=recorderIndices(key);if(!current.isEmpty()){recorderFilter=key;selected=current.get(0);count=1;showLive();}});else b.setPositiveButton("Remote setup",(x,y)->recorderRemoteSetup(key));b.show();});
+    }
+    private static boolean japzGatewayIp(String value){
+        if(value==null||!value.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
+        String[] parts=value.split("\\.");int[] n=new int[4];
+        for(int i=0;i<4;i++){n[i]=Integer.parseInt(parts[i]);if(n[i]>255||!parts[i].equals(String.valueOf(n[i])))return false;}
+        return n[0]==100&&n[1]>=64&&n[1]<=127;
+    }
+    void addJapzGateway(){
+        if(!signedIn()||!masterOnly())return;
+        LinearLayout form=vertical();form.setPadding(dp(20),dp(12),dp(20),dp(12));
+        form.addView(txt("Connect Tailscale on this phone first. Enter the credentials displayed by your authorized JAPZ gateway on the NVR network. This method needs no Hikvision developer account.",14,WHITE));gap(form,8);
+        EditText name=field(form,"Recorder name","Office NVR","",InputType.TYPE_CLASS_TEXT);
+        EditText ip=field(form,"Gateway Tailscale IPv4","100.x.x.x","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        EditText channels=field(form,"Configured channels (1–64)","4","4",InputType.TYPE_CLASS_NUMBER);
+        EditText user=field(form,"Gateway username","japzviewer","japzviewer",InputType.TYPE_CLASS_TEXT);
+        EditText pw=field(form,"Gateway password","From the gateway setup","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);pw.setSaveEnabled(false);
+        form.addView(txt("Port 8554 • encrypted VPN transport • one recorder per gateway. Video requires working authorized RTSP streams from the recorder.",12,MUTED));
+        ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("JAPZ Private Cloud").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();
+        dialog.setOnDismissListener(v->pw.setText(""));dialog.show();
+        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!signedIn()||!masterOnly())return;
+            String host=ip.getText().toString().trim(),un=user.getText().toString().trim(),pass=pw.getText().toString(),label=name.getText().toString().trim();int n;
+            try{n=Integer.parseInt(channels.getText().toString().trim());if(n<1||n>64)throw new NumberFormatException();}catch(NumberFormatException ex){toast("Choose 1–64 channels.");return;}
+            if(!japzGatewayIp(host)||!un.matches("[A-Za-z0-9_-]{1,32}")||!pass.matches("[A-Za-z0-9_-]{16,128}")){toast("Check gateway IP and credentials.");return;}
+            String base="rtsp://"+host+":8554",auth="rtsp://"+Uri.encode(un)+":"+Uri.encode(pass)+"@"+host+":8554";
+            String group=(label.isEmpty()?"JAPZ Gateway":label)+" ("+host+")";
+            ArrayList<Device> rows=new ArrayList<>();
+            for(int i=1;i<=n;i++){
+                Device row=new Device("Channel "+i,auth+"/ch"+i+"/main");row.sub=base+"/ch"+i+"/sub";row.group=group;row.recorder=base;rows.add(row);
+            }
+            dialog.dismiss();
+            work("Connecting to private JAPZ gateway…",()->{
+                try(java.net.Socket socket=new java.net.Socket()){socket.connect(new java.net.InetSocketAddress(host,8554),4000);return true;}catch(java.io.IOException e){return false;}
+            },reachable->{
+                if(!signedIn()||!masterOnly())return;
+                if(reachable)saveDirectAndOpen(rows);
+                else new AlertDialog.Builder(this).setTitle("Gateway not reachable").setMessage("Connect the phone to the authorized Tailscale network. Check that the gateway is running and your network policy permits TCP 8554. No video has been verified.").setPositiveButton("Try again",(a,b)->addJapzGateway()).setNegativeButton("Close",null).show();
+            });
+        });
     }
     void directRecorder(String initial){directRecorder(initial,"",64);}
     void directRecorder(String initial,String model,int channels){directRecorder(initial,model,channels,8000,554,0);}
