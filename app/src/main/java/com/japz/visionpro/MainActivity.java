@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
         if(central==null||CentralSession.current!=central){centralExit("Sign in to your central account.");return;}
         checking=true;
         if(resume){centralCheckDialog=new AlertDialog.Builder(this).setMessage("Checking central account…").setCancelable(false).create();centralCheckDialog.show();}
-        new Thread(()->{boolean ok=false,rejected=false;try{central.check();ok=true;}catch(Exception error){String message=error.getMessage();rejected=message!=null&&(message.contains("(401)")||message.contains("(403)")||message.equals("Account unavailable."));}final boolean valid=ok,denied=rejected;runOnUiThread(()->{checking=false;if(isFinishing()||isDestroyed())return;if(centralCheckDialog!=null){centralCheckDialog.dismiss();centralCheckDialog=null;}if(!foreground)return;if(!valid){if(!denied&&BiometricAccess.enabled(this)){lockWorkspace(true);return;}centralExit("Account session expired, disabled or service unavailable.");return;}if(replayUrl!=null&&players.isEmpty())showReplay();else if(live&&players.isEmpty()&&inlineLive==null&&gridStreams.isEmpty())showLive();handler.removeCallbacks(centralPoll);handler.postDelayed(centralPoll,60000);});}).start();
+        new Thread(()->{boolean ok=false,rejected=false;try{central.check();ok=true;}catch(Exception error){String message=error.getMessage();rejected=message!=null&&(message.contains("(401)")||message.contains("(403)")||message.equals("Account unavailable."));}final boolean valid=ok,denied=rejected;runOnUiThread(()->{checking=false;if(isFinishing()||isDestroyed())return;if(centralCheckDialog!=null){centralCheckDialog.dismiss();centralCheckDialog=null;}if(!foreground)return;if(!valid){if(!denied&&BiometricAccess.enabled(this)){lockWorkspace(true);return;}centralExit("Account session expired, disabled or service unavailable.");return;}if(replayUrl!=null&&players.isEmpty())showReplay();else if(live&&players.isEmpty()&&inlineLive==null&&gridStreams.isEmpty())showLive();schedulePreviews();handler.removeCallbacks(centralPoll);handler.postDelayed(centralPoll,60000);});}).start();
     }
 
     private Accounts accounts;
@@ -128,7 +128,7 @@ public class MainActivity extends Activity {
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     Button button(String s,Runnable action){Button b=new Button(this);b.setText(s);b.setTextColor(GOLD);b.setAllCaps(false);b.setTextSize(13);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));b.setPadding(dp(8),0,dp(8),0);b.setBackground(bg(PANEL,0xff424044));b.setOnClickListener(v->action.run());return b;}
     void rowButton(LinearLayout row,String label,Runnable fn){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(46),1);p.setMargins(dp(3),dp(3),dp(3),dp(3));row.addView(button(label,fn),p);}
-    void reset(){releasePlayers();applyPrivacy();root=vertical();root.setBackgroundColor(BG);final boolean immersive=full;final LinearLayout frame=root;androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);frame.setFitsSystemWindows(false);frame.setPadding(dp(16),dp(12),dp(16),dp(12));setContentView(frame);
+    void reset(){releasePlayers();previewCards.clear();applyPrivacy();root=vertical();root.setBackgroundColor(BG);final boolean immersive=full;final LinearLayout frame=root;androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);frame.setFitsSystemWindows(false);frame.setPadding(dp(16),dp(12),dp(16),dp(12));setContentView(frame);
         androidx.core.view.WindowInsetsControllerCompat controller=androidx.core.view.WindowCompat.getInsetsController(getWindow(),frame);controller.setAppearanceLightStatusBars(false);controller.setAppearanceLightNavigationBars(false);controller.setSystemBarsBehavior(androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);if(immersive)controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars());else controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars());
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(frame,(v,insets)->{androidx.core.graphics.Insets bars=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()|androidx.core.view.WindowInsetsCompat.Type.displayCutout());androidx.core.graphics.Insets ime=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime());int p=immersive?0:dp(16),top=immersive?0:dp(12),bottom=immersive?0:dp(12);v.setPadding(p+bars.left,top+bars.top,p+bars.right,bottom+Math.max(bars.bottom,ime.bottom));return insets;});androidx.core.view.ViewCompat.requestApplyInsets(frame);}
     void heading(String title,String sub){LinearLayout r=horizontal();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.japz_brand);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);r.addView(logo,lp(dp(50),dp(50)));LinearLayout words=vertical();words.setPadding(dp(10),0,0,0);words.addView(bold(title,22,GOLD));words.addView(txt(sub,12,MUTED));r.addView(words,new LinearLayout.LayoutParams(0,-2,1));root.addView(r);gap(root,14);}
@@ -330,8 +330,8 @@ public class MainActivity extends Activity {
         LinearLayout quick=horizontal();quickCard(quick,"◉","Live view",()->{if(visibleCount()==0)toast("No accessible cameras. Ask the camera owner to share a camera.");else{selected=visibleIndices().get(0);count=1;showLive();}});quickCard(quick,"▦","Multi screens",()->{if(visibleCount()==0)toast("No accessible cameras.");else{count=preferredGrid();if(count==1)gridPicker();else showLive();}});if(master())quickCard(quick,"◷","Playback",this::playbackMenu);else quickCard(quick,"◷","Activity",this::showEvents);content.addView(quick);
         gap(content,12);
         LinearLayout tabs=horizontal();tabs.setPadding(dp(3),dp(3),dp(3),dp(3));tabs.setBackground(premium(false));for(String name:new String[]{"All","Cameras","Storage devices"}){Button b=button(name,()->{homeTab=name;recorderFilter="";groupFilter="";favoritesOnly=false;showHome();});b.setTextSize(12);b.setPadding(dp(3),0,dp(3),0);b.setMaxLines(2);b.setBackground(homeTab.equals(name)?premium(true):bg(0x00000000,0));b.setTextColor(homeTab.equals(name)?BG:WHITE);tabs.addView(b,new LinearLayout.LayoutParams(0,dp(46),name.equals("Storage devices")?1.5f:1f));}content.addView(tabs);gap(content,8);
-        LinearLayout filter=horizontal();rowButton(filter,favoritesOnly?"★ Favorites":"☆ Favorites",()->{favoritesOnly=!favoritesOnly;homeTab="Cameras";showHome();});rowButton(filter,groupFilter.isEmpty()?"Spaces":groupFilter,this::groupPicker);if(master())rowButton(filter,"Discover",this::discoverOnvif);content.addView(filter);gap(content,12);
-        deviceCount=bold("MY DEVICES",14,GOLD);content.addView(deviceCount);gap(content,8);deviceList=vertical();content.addView(deviceList,lp(-1,-2));renderDevices();
+        LinearLayout filter=horizontal();rowButton(filter,favoritesOnly?"★ Favorites":"☆ Favorites",()->{favoritesOnly=!favoritesOnly;homeTab="Cameras";showHome();});rowButton(filter,groupFilter.isEmpty()?"Spaces":groupFilter,this::groupPicker);if(master())rowButton(filter,"Discover",this::discoverOnvif);content.addView(filter);gap(content,6);Button previewToggle=button(localProfile().getBoolean("camera_previews_v1",true)?"Auto previews: On":"Auto previews: Off",()->{localProfile().edit().putBoolean("camera_previews_v1",!localProfile().getBoolean("camera_previews_v1",true)).apply();showHome();});content.addView(previewToggle,lp(-1,dp(42)));gap(content,10);
+        deviceCount=bold("Cameras",16,GOLD);content.addView(deviceCount);gap(content,8);deviceList=vertical();content.addView(deviceList,lp(-1,-2));renderDevices();
         navigation("Devices");animate(header);
     }
     void dashboardBackground(){GradientDrawable background=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff2c2111,0xff0d0e10,0xff101114});root.setBackground(background);}
@@ -612,16 +612,11 @@ public class MainActivity extends Activity {
         body.addView(bold("Connected Cameras",17,GOLD));gap(body,10);
         boolean hide=localProfile().getBoolean("recorder_favorites_only",false);
         for(int index:indices){Device d=devices.get(index);if(hide&&!d.favorite)continue;
-            LinearLayout card=horizontal();card.setGravity(Gravity.CENTER_VERTICAL);card.setPadding(dp(12),dp(12),dp(12),dp(12));card.setBackground(premium(false));
-            TextView icon=bold("◉",28,GOLD);card.addView(icon,lp(dp(46),dp(48)));
-            LinearLayout words=vertical();words.addView(bold(d.name,17,WHITE));words.addView(txt(stateText(d),12,MUTED));card.addView(words,new LinearLayout.LayoutParams(0,-2,1));
-            card.setOnClickListener(v->{selected=index;count=1;showLive();});
-            if(master()){Button more=button("⋮",()->new AlertDialog.Builder(this).setTitle(d.name).setItems(new String[]{"Live view","Edit camera","Toggle favorite"},(a,b)->{if(!canView(d))return;if(b==0){selected=index;count=1;showLive();}else if(b==1)editDevice(index);else{boolean old=d.favorite;d.favorite=!old;if(!save())d.favorite=old;showRecorder(key);}}).setNegativeButton("Close",null).show());card.addView(more,lp(dp(42),dp(44)));}
-            body.addView(card);gap(body,8);
+            body.addView(previewCard(d),lp(-1,-2));gap(body,10);
         }
         if(hide)body.addView(txt("Showing favorite cameras only. Use Show all to restore the full list.",12,MUTED));
         if(master()){Button remove=button("Delete NVR",()->confirmDeleteRecorder(key));remove.setTextColor(0xffff9999);body.addView(remove,lp(-1,dp(48)));}
-        LinearLayout footer=horizontal();rowButton(footer,hide?"Show all":"Favorites only",()->{localProfile().edit().putBoolean("recorder_favorites_only",!hide).apply();showRecorder(key);});rowButton(footer,"View All",()->{selected=indices.get(0);count=indices.size()==1?1:4;lowBandwidth=true;showLive();});root.addView(footer);
+        LinearLayout footer=horizontal();rowButton(footer,hide?"Show all":"Favorites only",()->{localProfile().edit().putBoolean("recorder_favorites_only",!hide).apply();showRecorder(key);});rowButton(footer,"View All",()->{selected=indices.get(0);count=indices.size()==1?1:4;lowBandwidth=true;showLive();});root.addView(footer);schedulePreviews();
         // A reachable service is not proof of successful authentication or live video.
         final Uri uri=Uri.parse(first.url);final int port=uri.getPort()<0?554:uri.getPort();
         new Thread(()->{boolean reachable=false;try(java.net.Socket sock=new java.net.Socket()){sock.connect(new java.net.InetSocketAddress(uri.getHost(),port),3000);reachable=true;}catch(Exception ignored){}final boolean ok=reachable;
@@ -650,14 +645,11 @@ public class MainActivity extends Activity {
     void groupPicker(){java.util.TreeSet<String> groups=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(Device d:devices)if(canView(d)&&!d.group.isEmpty())groups.add(d.group);if(master())groups.addAll(spaces());java.util.ArrayList<String> names=new java.util.ArrayList<>();names.add("All groups");names.addAll(groups);new AlertDialog.Builder(this).setTitle("Camera groups").setItems(names.toArray(new String[0]),(a,b)->{groupFilter=b==0?"":names.get(b);recorderFilter="";homeTab="Cameras";showHome();}).setNegativeButton("Close",null).show();}
     void settingsMenu(){showSettings();}
     void playbackMenu(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Recording center").setItems(new String[]{"Browse ONVIF recordings","Open recorder playback URL"},(a,b)->{if(b==0)onvifLogin("http://192.168.1.10/onvif/device_service");else manualReplay();}).setNegativeButton("Close",null).show();}
-    void renderDevices(){if(deviceList==null)return;deviceList.removeAllViews();if(homeTab.equals("Storage devices")){renderRecorders();return;}int shown=0;String q=search.trim().toLowerCase(Locale.ROOT);
+    void renderDevices(){if(deviceList==null||!page.equals("Devices")||!deviceList.isAttachedToWindow())return;stopPreviewPlayback();previewCards.clear();deviceList.removeAllViews();if(homeTab.equals("Storage devices")){renderRecorders();return;}int shown=0;String q=search.trim().toLowerCase(Locale.ROOT);
         for(int i=0;i<devices.size();i++){final int pos=i;Device d=devices.get(i);if(!canView(d))continue;if(!recorderFilter.isEmpty()&&!recorderFilter.equals(recorderKey(d)))continue;if(favoritesOnly&&!d.favorite)continue;if(!groupFilter.isEmpty()&&!groupFilter.equalsIgnoreCase(d.group))continue;if(!q.isEmpty()&&!(d.name+" "+d.group).toLowerCase(Locale.ROOT).contains(q))continue;shown++;
-            LinearLayout card=vertical();card.setPadding(dp(12),dp(10),dp(12),dp(7));card.setBackground(bg(PANEL,0xff393a3e));LinearLayout top=horizontal();
-            LinearLayout title=vertical();title.addView(bold(d.name,17,WHITE));Uri u=Uri.parse(d.url);title.addView(txt((d.group.isEmpty()?"Ungrouped":d.group)+(master()?"  •  "+(u.getHost()==null?"RTSP":u.getHost()):""),12,MUTED));top.addView(title,new LinearLayout.LayoutParams(0,-2,1));Button star=button(d.favorite?"★":"☆",()->{boolean old=d.favorite;d.favorite=!old;if(!save())d.favorite=old;renderDevices();});if(master())top.addView(star,lp(dp(46),dp(44)));card.addView(top);
-            card.addView(txt(stateText(d),11,lastState.containsKey(d.url)&&lastState.get(d.url).equals("Last stream: live")?0xff78d7a6:MUTED));
-            LinearLayout actions=horizontal();rowButton(actions,"Watch",()->{selected=pos;count=1;showLive();});if(master())rowButton(actions,"Edit",()->editDevice(pos));if(master())rowButton(actions,"More",()->new AlertDialog.Builder(this).setTitle(d.name).setItems(new String[]{"Test RTSP port","Remove camera"},(a,b)->{if(b==0)testDevice(d);else new AlertDialog.Builder(this).setTitle("Remove camera?").setMessage(d.name).setNegativeButton("Cancel",null).setPositiveButton("Remove",(x,y)->{Device old=devices.remove(pos);if(!save())devices.add(pos,old);showHome();}).show();}).setNegativeButton("Close",null).show());card.addView(actions);deviceList.addView(card);gap(deviceList,7);
+            deviceList.addView(previewCard(d),lp(-1,-2));gap(deviceList,10);
         }
-        deviceCount.setText((recorderFilter.isEmpty()?"MY DEVICES":"RECORDER CHANNELS")+"  •  "+shown+" / "+visibleCount());
+        deviceCount.setText("Cameras  •  "+shown+" / "+visibleCount());schedulePreviews();
         if(shown==0){LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(14),dp(14),dp(14),dp(14));empty.setBackground(premium(false));ImageView emblem=brandIcon(108);empty.addView(emblem);gap(empty,10);TextView label=bold(visibleCount()==0?"No cameras yet":"No matching cameras",17,WHITE);label.setGravity(Gravity.CENTER);empty.addView(label);gap(empty,6);TextView desc=txt(visibleCount()==0?(master()?"Add an RTSP device or discover cameras on your network.":"Accept a camera share in Account > Family & Guests."):"Change your search or filters to show devices.",13,MUTED);desc.setGravity(Gravity.CENTER);empty.addView(desc);if(master()&&visibleCount()==0){gap(empty,12);Button addEmpty=button("＋ Add device",this::addMenu);addEmpty.setBackground(premium(true));addEmpty.setTextColor(BG);empty.addView(addEmpty,lp(-1,dp(46)));}deviceList.addView(empty,lp(-1,-2));}
     }
     void testDevice(Device d){if(!masterOnly())return;work("Checking RTSP port reachability…",()->{Uri uri=Uri.parse(d.url);int port=uri.getPort()<0?554:uri.getPort();try(java.net.Socket sock=new java.net.Socket()){sock.connect(new java.net.InetSocketAddress(uri.getHost(),port),3500);return true;}catch(Exception e){return false;}},ok->{state(d,ok?"RTSP port reachable":"RTSP port unreachable");renderDevices();toast(ok?"Port reachable; use Watch to verify video and credentials.":"Port unreachable. Check network, IP and RTSP port.");});}
@@ -920,6 +912,72 @@ public class MainActivity extends Activity {
     }
     void returnFromCamera(){full=false;live=false;if(!recorderFilter.isEmpty())showRecorder(recorderFilter);else showHome();}
     LinearLayout emptyTile(){LinearLayout tile=vertical();tile.setGravity(Gravity.CENTER);tile.setBackground(bg(PANEL,0));tile.addView(txt("No channel",13,MUTED));return tile;}
+    private final ArrayList<PreviewCard> previewCards=new ArrayList<>();
+    private final Runnable previewTick=new Runnable(){public void run(){
+        if(!foreground||!signedIn()||isFinishing()||isDestroyed()||!(page.equals("Devices")||page.equals("Recorder"))||previewCards.isEmpty())return;
+        if(!localProfile().getBoolean("camera_previews_v1",true)){for(PreviewCard c:previewCards)c.stop();return;}
+        if(checking){handler.postDelayed(this,500);return;}
+        ArrayList<PreviewCard> wanted=new ArrayList<>();
+        for(PreviewCard c:previewCards){
+            android.graphics.Rect visible=new android.graphics.Rect();
+            if(canView(c.device)&&c.frame.isShown()&&c.frame.getGlobalVisibleRect(visible)&&visible.height()>=Math.max(dp(60),c.frame.getHeight()/3)&&wanted.size()<2)wanted.add(c);
+        }
+        for(PreviewCard c:previewCards)if(!wanted.contains(c))c.stop();
+        for(int k=0;k<wanted.size();k++)wanted.get(k).activate(k);
+        handler.postDelayed(this,500);
+    }};
+    private void schedulePreviews(){handler.removeCallbacks(previewTick);if(!previewCards.isEmpty())handler.postDelayed(previewTick,250);}
+    private void stopPreviewPlayback(){handler.removeCallbacks(previewTick);for(PreviewCard c:previewCards)c.stop();}
+    private void watchPreview(Device d){
+        if(!canView(d))return;int index=devices.indexOf(d);if(index<0)return;
+        recorderFilter=recorderKey(d);selected=index;count=1;full=false;localProfile().edit().putBoolean("standard_live_player",false).apply();showLive();
+    }
+    private View previewCard(Device d){
+        android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+        frame.setBackground(bg(0xff101114,0xff45403a));frame.setClipToOutline(true);
+        int width=getResources().getDisplayMetrics().widthPixels-dp(32);int height=Math.max(dp(130),Math.min(dp(290),width*9/16));
+        LinearLayout.LayoutParams fp=lp(-1,height);frame.setLayoutParams(fp);
+        TextView placeholder=txt("▷",36,GOLD);placeholder.setGravity(Gravity.CENTER);
+        frame.addView(placeholder,new android.widget.FrameLayout.LayoutParams(-1,-1));placeholder.setOnClickListener(v->watchPreview(d));
+        LinearLayout caption=horizontal();caption.setGravity(Gravity.CENTER_VERTICAL);caption.setPadding(dp(12),dp(16),dp(8),dp(10));
+        caption.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xd9000000,0xf0000000}));
+        LinearLayout words=vertical();
+        TextView state=txt(localProfile().getBoolean("camera_previews_v1",true)?"Tap to view • preview when visible":"Tap to view",12,0xffeeeeee);state.setMaxLines(1);state.setEllipsize(android.text.TextUtils.TruncateAt.END);words.addView(state);
+        TextView name=bold(d.name,17,WHITE);name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);words.addView(name);
+        caption.addView(words,new LinearLayout.LayoutParams(0,-2,1));words.setOnClickListener(v->watchPreview(d));caption.setOnClickListener(v->watchPreview(d));
+        if(master()){Button menu=button("⋮",()->cameraPreviewMenu(d));menu.setContentDescription("Camera options");menu.setBackground(bg(0x66000000,0));caption.addView(menu,lp(dp(40),dp(44)));}
+        android.widget.FrameLayout.LayoutParams cp=new android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);frame.addView(caption,cp);
+        frame.setContentDescription(d.name+" camera preview");frame.setOnClickListener(v->watchPreview(d));
+        PreviewCard card=new PreviewCard(d,frame,placeholder,state);previewCards.add(card);
+        LinearLayout outer=vertical();outer.addView(frame,fp);return outer;
+    }
+    private void cameraPreviewMenu(Device d){
+        if(!masterOnly()||!canView(d))return;int pos=devices.indexOf(d);if(pos<0)return;
+        String key=recorderKey(d);String[] choices=key.isEmpty()?new String[]{"Live view","Edit camera","Toggle favorite","Test connection","Remove camera"}:new String[]{"Live view","Edit camera","Toggle favorite","Test connection","Remove camera","Recorder settings","Delete NVR"};
+        new AlertDialog.Builder(this).setTitle(d.name).setItems(choices,(dialog,choice)->{
+            if(!masterOnly()||!canView(d))return;int index=devices.indexOf(d);if(index<0)return;
+            if(choice==0)watchPreview(d);else if(choice==1)editDevice(index);else if(choice==2){boolean old=d.favorite;d.favorite=!old;if(!save())d.favorite=old;if(page.equals("Recorder"))showRecorder(key);else renderDevices();}
+            else if(choice==3)testDevice(d);
+            else if(choice==4)new AlertDialog.Builder(this).setTitle("Remove camera?").setMessage(d.name+" — remove from JAPZ only.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(x,y)->{if(!masterOnly())return;int at=devices.indexOf(d);if(at<0)return;stopPreviewPlayback();devices.remove(at);if(!save())devices.add(at,d);if(page.equals("Recorder"))showRecorder(key);else showHome();}).show();
+            else if(choice==5)recorderSettings(key);else if(choice==6)confirmDeleteRecorder(key);
+        }).setNegativeButton("Close",null).show();
+    }
+    private final class PreviewCard {
+        final Device device;final android.widget.FrameLayout frame;final TextView placeholder,status;GridStream session;
+        PreviewCard(Device d,android.widget.FrameLayout f,TextView ph,TextView st){device=d;frame=f;placeholder=ph;status=st;}
+        void activate(int order){
+            if(session!=null||!foreground||!canView(device)||!frame.isAttachedToWindow())return;
+            try{
+                org.videolan.libvlc.util.VLCVideoLayout view=new org.videolan.libvlc.util.VLCVideoLayout(MainActivity.this);view.setBackgroundColor(Color.BLACK);
+                frame.addView(view,0,new android.widget.FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);
+                view.setOnClickListener(v->watchPreview(device));
+                session=new GridStream(device,view,status,order,true);gridStreams.add(session);handler.postDelayed(session.launch,300L+order*800L);
+            }catch(Exception|LinkageError ex){stop();status.setText("Preview unavailable • tap to open");}
+        }
+        void stop(){
+            GridStream old=session;session=null;if(old!=null){gridStreams.remove(old);old.close();frame.removeView(old.view);placeholder.setVisibility(View.VISIBLE);status.setText("Tap to view • preview paused");}
+        }
+    }
     private final ArrayList<GridStream> gridStreams=new ArrayList<>();
     private org.videolan.libvlc.LibVLC gridLib;
     private void closeGridStreams(){
@@ -940,17 +998,18 @@ public class MainActivity extends Activity {
         LinearLayout tools=horizontal();if(allowed("snapshot"))rowButton(tools,"Snapshot",()->{if(!stream.active()||!stream.output){toast("Wait for video output.");return;}SurfaceView sf=findVideoSurface(view);if(sf!=null)captureSurface(sf);else toast("Snapshot unavailable.");});rowButton(tools,"Expand",expand);card.addView(tools);return card;
     }
     private final class GridStream {
-        final Device device;final org.videolan.libvlc.util.VLCVideoLayout view;final TextView status;final int slot;final Runnable launch,timeout;
+        final Device device;final org.videolan.libvlc.util.VLCVideoLayout view;final TextView status;final int slot;final boolean preview;final Runnable launch,timeout;
         org.videolan.libvlc.MediaPlayer player;String stream;boolean output=false,alternateTried=false;
-        GridStream(Device d,org.videolan.libvlc.util.VLCVideoLayout v,TextView st,int n){
-            device=d;view=v;status=st;slot=n;stream=streamFor(d);
+        GridStream(Device d,org.videolan.libvlc.util.VLCVideoLayout v,TextView st,int n){this(d,v,st,n,false);}
+        GridStream(Device d,org.videolan.libvlc.util.VLCVideoLayout v,TextView st,int n,boolean previewOnly){
+            device=d;view=v;status=st;slot=n;preview=previewOnly;stream=preview?substreamFor(d):streamFor(d);
             launch=()->{if(active())start();};
             timeout=()->{if(!active()||output)return;String alternative=stream.equals(device.url)?substreamFor(device):device.url;
                 if(!alternateTried&&!alternative.equals(stream)){alternateTried=true;stream=alternative;start();}
-                else{stop();status.setText("No video output • Expand to test");state(device,"Grid: no video output");}};
+                else{stop();status.setText(preview?"Preview unavailable • tap to open":"No video output • Expand to test");if(!preview)state(device,"Grid: no video output");}};
         }
         boolean active(){return foreground&&gridStreams.contains(this)&&canView(device)&&view.isAttachedToWindow()&&!isFinishing()&&!isDestroyed();}
-        void volume(){if(player!=null&&active())player.setVolume(!mute&&slot==0?100:0);}
+        void volume(){if(player!=null&&active())player.setVolume(!preview&&!mute&&slot==0?100:0);}
         void stop(){handler.removeCallbacks(timeout);output=false;org.videolan.libvlc.MediaPlayer p=player;player=null;if(p!=null){try{p.setEventListener(null);p.stop();}catch(Exception ignored){}try{p.detachViews();}catch(Exception ignored){}try{p.release();}catch(Exception ignored){}}}
         void close(){handler.removeCallbacks(launch);stop();}
         void start(){
@@ -958,12 +1017,12 @@ public class MainActivity extends Activity {
             try{
                 final org.videolan.libvlc.MediaPlayer p=new org.videolan.libvlc.MediaPlayer(gridLibrary());player=p;p.attachViews(view,null,false,false);
                 p.setEventListener(event->{if(!active()||player!=p)return;
-                    if(event.type==org.videolan.libvlc.MediaPlayer.Event.Vout){output=event.getVoutCount()>0;if(output){handler.removeCallbacks(timeout);status.setText("Video output • check picture");state(device,"Grid: video output");}else{status.setText("Waiting for video…");handler.removeCallbacks(timeout);handler.postDelayed(timeout,22000);}}
-                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EncounteredError){output=false;handler.removeCallbacks(timeout);status.setText("Stream failed • Expand to test");state(device,"Grid: stream error");}
+                    if(event.type==org.videolan.libvlc.MediaPlayer.Event.Vout){output=event.getVoutCount()>0;if(output){handler.removeCallbacks(timeout);status.setText(preview?"Video preview":"Video output • check picture");if(!preview)state(device,"Grid: video output");}else{status.setText("Waiting for video…");handler.removeCallbacks(timeout);handler.postDelayed(timeout,22000);}}
+                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EncounteredError){output=false;handler.removeCallbacks(timeout);status.setText(preview?"Preview unavailable • tap to open":"Stream failed • Expand to test");if(!preview)state(device,"Grid: stream error");}
                     else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EndReached){output=false;handler.removeCallbacks(timeout);status.setText("Stream ended • reconnect");}
                 });
                 org.videolan.libvlc.Media media=new org.videolan.libvlc.Media(gridLibrary(),Uri.parse(stream));
-                try{media.setHWDecoderEnabled(localProfile().getBoolean("grid_hw_v1",false),false);p.setMedia(media);}finally{media.release();}
+                try{media.setHWDecoderEnabled(!preview&&localProfile().getBoolean("grid_hw_v1",false),false);p.setMedia(media);}finally{media.release();}
                 volume();p.play();handler.postDelayed(timeout,22000);
             }catch(Exception|LinkageError ex){stop();status.setText("Decoder unavailable • Expand");}
         }
@@ -1345,11 +1404,11 @@ public class MainActivity extends Activity {
     }
 
     void ptzDialog(Device d){if(!canView(d)||!allowed("ptz")){toast("PTZ permission required.");return;}if(d.onvif.isEmpty()||d.profile.isEmpty()){toast("Import this camera via ONVIF to enable PTZ controls.");return;}Uri uri=Uri.parse(d.url);String info=uri.getUserInfo();String[] creds=info==null?new String[]{"",""}:info.split(":",2);work("Connecting to PTZ service…",()->{Onvif c=new Onvif(d.onvif,creds[0],creds.length>1?creds[1]:"");c.connect();c.service(Onvif.PTZ);return c;},c->{LinearLayout panel=vertical();panel.setPadding(dp(16),dp(8),dp(16),dp(8));panel.addView(txt("Short movement steps • supported ONVIF PTZ profiles only",13,MUTED));java.util.concurrent.ExecutorService queue=java.util.concurrent.Executors.newSingleThreadExecutor();java.util.concurrent.atomic.AtomicBoolean busy=new java.util.concurrent.atomic.AtomicBoolean(false);class Move {void run(float x,float y,float z){if(!busy.compareAndSet(false,true)){toast("Wait for the current movement.");return;}queue.execute(()->{try{c.nudge(d.profile,x,y,z);runOnUiThread(()->toast("PTZ command accepted"));}catch(Exception e){runOnUiThread(()->toast("PTZ command rejected or unsupported."));}finally{busy.set(false);}});}}Move move=new Move();LinearLayout top=horizontal();rowButton(top,"↑",()->move.run(0,.15f,0));panel.addView(top);LinearLayout mid=horizontal();rowButton(mid,"←",()->move.run(-.15f,0,0));rowButton(mid,"↓",()->move.run(0,-.15f,0));rowButton(mid,"→",()->move.run(.15f,0,0));panel.addView(mid);LinearLayout zoom=horizontal();rowButton(zoom,"Zoom −",()->move.run(0,0,-.1f));rowButton(zoom,"Zoom +",()->move.run(0,0,.1f));panel.addView(zoom);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("PTZ • "+d.name).setView(panel).setPositiveButton("Close",null).create();dialog.setOnDismissListener(a->queue.shutdown());dialog.show();});}
-    void releasePlayers(){closeCloud();closeInlineLive();closeGridStreams();ArrayList<ExoPlayer> old=new ArrayList<>(players);players.clear();closeCompatibility();for(ExoPlayer p:old)p.release();}
+    void releasePlayers(){closeCloud();closeInlineLive();stopPreviewPlayback();closeGridStreams();ArrayList<ExoPlayer> old=new ArrayList<>(players);players.clear();closeCompatibility();for(ExoPlayer p:old)p.release();}
     @Override protected void onStop(){super.onStop();foreground=false;handler.removeCallbacks(centralPoll);backgroundAt=android.os.SystemClock.elapsedRealtime();releasePlayers();}
     @Override protected void onPostResume(){super.onPostResume();if(!isFinishing()&&signedIn())UpdateChecker.resume(this);}
     @Override protected void onPause(){UpdateChecker.pause(this);super.onPause();}
-    @Override protected void onStart(){super.onStart();if(onlineMode&&central==null)return;foreground=true;int timeout=localProfile().getInt("timeout",5);if(signedIn()&&backgroundAt>0&&!externalResultPending&&(BiometricAccess.enabled(this)||(timeout>0&&android.os.SystemClock.elapsedRealtime()-backgroundAt>=timeout*60000L))){lockWorkspace();return;}backgroundAt=0;if(onlineMode)verifyCentral(true);else if(replayUrl!=null&&players.isEmpty())showReplay();else if(live&&players.isEmpty()&&inlineLive==null&&gridStreams.isEmpty())showLive();}
+    @Override protected void onStart(){super.onStart();if(onlineMode&&central==null)return;foreground=true;int timeout=localProfile().getInt("timeout",5);if(signedIn()&&backgroundAt>0&&!externalResultPending&&(BiometricAccess.enabled(this)||(timeout>0&&android.os.SystemClock.elapsedRealtime()-backgroundAt>=timeout*60000L))){lockWorkspace();return;}backgroundAt=0;if(onlineMode)verifyCentral(true);else if(replayUrl!=null&&players.isEmpty())showReplay();else if(live&&players.isEmpty()&&inlineLive==null&&gridStreams.isEmpty())showLive();else schedulePreviews();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(replayUrl!=null)showReplay();else if(live)showLive();else if(!signedIn())showLogin();else if(page.equals("Account"))showAccount();else if(page.equals("Events"))showEvents();else if(page.equals("Users"))showUsers();else if(page.equals("Settings"))showSettings();else if(page.equals("Profile"))showProfile();else if(page.equals("Sharing"))showSharing();else if(page.equals("Security"))showSecurity();else if(page.equals("Help"))showHelp();else if(page.equals("Audit"))showAudit();else if(page.equals("Recorder"))showRecorder(recorderFilter);else showHome();}
     @Override protected void onDestroy(){foreground=false;handler.removeCallbacks(centralPoll);releasePlayers();if(pendingSnapshot!=null)pendingSnapshot.recycle();super.onDestroy();}
     @Override public void onBackPressed(){if(full){full=false;showLive();}else if(!signedIn())super.onBackPressed();else if(page.equals("Settings")||page.equals("Profile")||page.equals("Sharing")||page.equals("Security")||page.equals("Help")||page.equals("Users")||page.equals("Audit"))showAccount();else if(live){returnFromCamera();}else if(page.equals("Recorder")){recorderFilter="";homeTab="Storage devices";showHome();}else if(replayUrl!=null||!page.equals("Devices")||!recorderFilter.isEmpty()){recorderFilter="";showHome();}else if(BiometricAccess.enabled(this)){moveTaskToBack(true);}else super.onBackPressed();}
