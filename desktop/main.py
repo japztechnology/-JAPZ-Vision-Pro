@@ -20,7 +20,7 @@ import hik_sdk
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.21"
+VERSION="10.22"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -1040,7 +1040,7 @@ class DiscoveryWizard:
         if self.busy:return
         self.clear();self.screen="credentials";self.steps.config(text="ADD DEVICE  /  CONNECT BY IP");self.device=device
         tk.Label(self.content,text="Add device",bg=BG,fg=WHITE,font=("Segoe UI",20,"bold")).pack(anchor="w",pady=(4,6))
-        tk.Label(self.content,text="Choose the recorder connection protocol. Port 8000 is the Hikvision SDK port, not ONVIF or RTSP.",bg=BG,fg=MUTED,wraplength=850,justify="left").pack(anchor="w",pady=(0,8))
+        tk.Label(self.content,text="Local LAN or remote VPN: enter the recorder IP and choose its actual protocol. Port 8000 is Hikvision SDK; RTSP is usually 554.",bg=BG,fg=MUTED,wraplength=850,justify="left").pack(anchor="w",pady=(0,8))
         form=tk.Frame(self.content,bg=PANEL,padx=18,pady=12,highlightbackground=LINE,highlightthickness=1);form.pack(fill="x");form.columnconfigure(1,weight=1)
         tk.Label(form,text="Adding mode",bg=PANEL,fg=GOLD).grid(row=0,column=0,sticky="w",padx=(0,14),pady=5)
         self.method=ttk.Combobox(form,state="readonly",values=("ONVIF (HTTP / HTTPS)","Hikvision / HiLook (RTSP)","Dahua (RTSP)","Hikvision SDK (8000 login + RTSP video)"),font=("Segoe UI",12));self.method.grid(row=0,column=1,sticky="ew",pady=5)
@@ -1063,12 +1063,34 @@ class DiscoveryWizard:
         ttk.Button(sdkrow,text="Get SDK",command=lambda:webbrowser.open("https://pro-av.hikvision.com/en/support/tools/hitools/clc33f9cd4117c753a/")).pack(side="left",padx=5)
         self.sdk_note=tk.Label(sdkrow,text="SDK selected" if self.sdk_folder else "Optional SDK not selected",bg=PANEL,fg=MUTED);self.sdk_note.pack(side="left",padx=5)
         self.method.bind("<<ComboboxSelected>>",lambda _:self.change_method())
+        self.action("Test connection",self.test_connection,side="left")
+        self.action("Remote access help",self.remote_help,side="left")
         self.action("Cancel",self.show_scan,side="left");self.action("Add and new",lambda:self.connect_method(True));self.action("Add / preview",self.connect_method,True)
         self.status.config(text="ONVIF uses the web service port (usually 80/443). Direct RTSP usually uses 554. Enter the device's own credentials.")
     def change_method(self):
         mode=self.method.current();vendor=mode in (1,2);entry=self.entries["port"];entry.delete(0,"end");entry.insert(0,"8000" if mode==3 else "554" if vendor else ("443" if self.secure.get() else "80"))
         self.port_label.config(text="SDK port" if mode==3 else "RTSP port" if vendor else "ONVIF port")
         self.status.config(text="SDK mode authenticates on the SDK port and uses RTSP for video. Select the official 64-bit SDK folder." if mode==3 else "Direct RTSP: enter the actual channel count; preview verifies video." if vendor else "ONVIF: enable the service and use an authorized ONVIF account.")
+    def remote_help(self):
+        messagebox.showinfo("Remote NVR access","On the recorder site, use a trusted router VPN or an approved subnet gateway. Connect this Windows PC to that VPN, then enter the NVR's private IP and actual service port. No manufacturer cloud account is needed for this method.\n\nPlatform Access / Hik-Connect alone does not create a route for JAPZ. Do not expose NVR HTTP, RTSP or SDK ports directly to the internet.",parent=self.win)
+    def test_connection(self):
+        if self.busy:return
+        ip=onvif_local.local_ip(self.entries["ip"].get().strip())
+        try:
+            port=int(self.entries["port"].get());assert 1<=port<=65535
+            ports=(port,)
+            if self.method.current()==3:
+                rtsp=int(self.entries["rtsp"].get());assert 1<=rtsp<=65535
+                ports=tuple(dict.fromkeys((port,rtsp)))
+        except (ValueError,AssertionError):self.status.config(text="Enter valid service ports.");return
+        if not ip:self.status.config(text="Enter the private NVR IP reachable through LAN or VPN.");return
+        self.busy=True;self.progress.start(14);self.status.config(text="Testing configured service ports without sending credentials…")
+        def work():
+            try:
+                reachable=onvif_local.candidate_ports(ip,None,self.cancel,ports)
+                self.events.put(("connecttest",(ports,reachable)))
+            except Exception:self.events.put(("error","Connection test failed. Verify LAN or VPN route."))
+        threading.Thread(target=work,daemon=True).start()
     def choose_sdk(self):
         if self.busy:return
         folder=filedialog.askdirectory(parent=self.win,title="Select official Hikvision SDK library folder")
@@ -1204,6 +1226,9 @@ class DiscoveryWizard:
                     if not known:self.found=[d for d in self.found if d["ip"]!=ip]+rows
                     self.refresh_online();self.status.config(text="Device service reachable at "+ip+". Select the row to connect. Device type is not verified.")
                 else:self.status.config(text="No tested CCTV/web service reachable at "+ip+". Check routing, firewall, actual device address and service ports.")
+            elif kind=="connecttest":
+                self.busy=False;self.progress.stop();ports,reachable=result
+                self.status.config(text="; ".join(str(p)+(": reachable" if p in reachable else ": not reachable") for p in ports)+". "+("Port access verified only; connect and preview to test login/video." if len(reachable)==len(ports) else "Check the configured service, firewall and LAN/VPN route."))
             elif kind=="sdkchannels":
                 self.busy=False;self.progress.stop();self.rows,count=result;self.verified=set();self.channels()
                 self.status.config(text="SDK login successful. "+str(count)+" reported channel slots; select and preview RTSP video to verify active cameras.")
@@ -1615,7 +1640,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.21")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.22")==version_tuple(VERSION)
         info=hik_sdk.DeviceInfo();info.analog=4;info.ip_low=16;assert hik_sdk.channel_counts(info)==(4,16)
         assert checksum_from_text("\ufeff"+ "a"*64+"  "+UPDATE_ASSET)=="a"*64
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
