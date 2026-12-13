@@ -371,6 +371,7 @@ public class MainActivity extends Activity {
         addTile(list,dialog,"▣","Scan QR code","Use the camera to scan the device label",this::startQrCamera);
         addTile(list,dialog,"◎","Online devices","Find cameras and NVRs on your Wi-Fi",this::discoverOnvif);
         addTile(list,dialog,"＋","IP address / port","Enter device IP, username and password",()->directRecorder(""));
+        addTile(list,dialog,"▣","Hikvision Web Live View","Open the NVR browser interface • no RTSP required",()->webRecorderSetup(""));
         addTile(list,dialog,"☁","Cloudflare Private Cloud","Connect your NVR using an authorized Cloudflare One private route",()->recorderRemoteSetup(""));
         addTile(list,dialog,"☁","Cloud / serial number","EZVIZ cloud developer connection or Hik-Connect setup",()->cloudProviders(""));
         addTile(list,dialog,"#","Serial number","Enter the serial printed on your device",this::manualSerial);
@@ -681,7 +682,7 @@ public class MainActivity extends Activity {
         LinearLayout status=vertical();status.setGravity(Gravity.CENTER);status.setPadding(dp(12),dp(18),dp(12),dp(18));status.setBackground(premium(false));status.addView(brandIcon(76));gap(status,10);
         TextView headline=bold("Live Cameras",21,WHITE);headline.setGravity(Gravity.CENTER);status.addView(headline);
         TextView current=txt("Connecting to camera streams…",13,MUTED);current.setGravity(Gravity.CENTER);status.addView(current);gap(status,6);
-        TextView tally=txt(indices.size()+" saved channels",13,GOLD);status.addView(tally);body.addView(status);gap(body,8);if(master()){Button remote=button("Remote viewing / mobile data",()->recorderRemoteSetup(key));remote.setBackground(premium(false));body.addView(remote,lp(-1,dp(46)));Button encryption=button("Stream encryption password / EZVIZ",()->videoEncryptionSettings(first));encryption.setBackground(premium(false));body.addView(encryption,lp(-1,dp(48)));}gap(body,16);
+        TextView tally=txt(indices.size()+" saved channels",13,GOLD);status.addView(tally);body.addView(status);gap(body,8);if(master()){Button remote=button("Remote viewing / mobile data",()->recorderRemoteSetup(key));remote.setBackground(premium(false));body.addView(remote,lp(-1,dp(46)));Button encryption=button("Stream encryption password / EZVIZ",()->videoEncryptionSettings(first));encryption.setBackground(premium(false));body.addView(encryption,lp(-1,dp(48)));Button web=button("Hikvision Web Live View",()->webRecorderSetup(Uri.parse(first.url).getHost()));web.setBackground(premium(false));body.addView(web,lp(-1,dp(48)));}gap(body,16);
         body.addView(bold("Live Cameras • tap to expand",17,GOLD));gap(body,10);
         boolean hide=localProfile().getBoolean("recorder_favorites_only",false);
         for(int index:indices){Device d=devices.get(index);if(hide&&!d.favorite)continue;
@@ -1226,6 +1227,85 @@ public class MainActivity extends Activity {
             });
         });
     }
+    private android.app.Dialog recorderWebDialog;
+    private void closeRecorderWeb(){
+        android.app.Dialog old=recorderWebDialog;recorderWebDialog=null;
+        if(old!=null)old.dismiss();
+    }
+    private void webRecorderSetup(String initial){
+        if(!signedIn()||!masterOnly())return;
+        LinearLayout form=vertical();form.setPadding(dp(20),dp(12),dp(20),dp(12));
+        form.addView(txt("Use the same NVR web address that works in Chrome. Sign in on the recorder page, then choose Live View. No additional cloud account is needed.",14,WHITE));gap(form,8);
+        String preset=initial!=null&&Onvif.privateIp(initial)?"http://"+initial:"";
+        EditText address=field(form,"NVR web address","https://192.168.1.100 or http://192.168.1.100:80",preset,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        form.addView(txt("HTTPS is preferred. Some recorder firmware requires a browser plugin or video decoder that Android WebView does not support.",12,MUTED));
+        AlertDialog setup=new AlertDialog.Builder(this).setTitle("Hikvision Web Live View").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Open Live View",null).create();
+        setup.show();setup.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!signedIn()||!masterOnly())return;
+            String raw=address.getText().toString().trim();
+            if(!raw.contains("://"))raw="https://"+raw;
+            final java.net.URI target;
+            try{
+                java.net.URI u=new java.net.URI(raw);
+                if(!("http".equals(u.getScheme())||"https".equals(u.getScheme()))||!Onvif.privateIp(u.getHost())||u.getUserInfo()!=null||u.getPort()==0||u.getPort()>65535||u.getRawQuery()!=null||u.getRawFragment()!=null)throw new IllegalArgumentException();
+                target=u;
+            }catch(Exception e){address.setError("Enter a private NVR HTTP/HTTPS address without a username or password.");return;}
+            Runnable open=()->{if(!signedIn()||!masterOnly())return;setup.dismiss();openRecorderWeb(target);};
+            if("http".equals(target.getScheme()))new AlertDialog.Builder(this).setTitle("Unencrypted local web connection").setMessage("HTTP does not protect your recorder login or video against interception on the local network. Prefer HTTPS with a trusted certificate. Continue only on your trusted NVR network.").setNegativeButton("Cancel",null).setPositiveButton("Continue on trusted LAN",(a,b)->open.run()).show();else open.run();
+        });
+    }
+    private static int webPort(java.net.URI u){return u.getPort()!=-1?u.getPort():"https".equals(u.getScheme())?443:80;}
+    private static boolean sameRecorderWeb(java.net.URI base,String raw){
+        try{java.net.URI u=new java.net.URI(raw);return base.getScheme().equalsIgnoreCase(u.getScheme())&&base.getHost().equalsIgnoreCase(u.getHost())&&webPort(base)==webPort(u)&&u.getUserInfo()==null;}catch(Exception e){return false;}
+    }
+    private void openRecorderWeb(java.net.URI target){
+        if(!signedIn()||!masterOnly()||!foreground)return;
+        releasePlayers();
+        final android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        final android.webkit.WebView web;
+        try{web=new android.webkit.WebView(this);}catch(Exception|LinkageError e){toast("Android WebView unavailable. Update Android System WebView.");schedulePreviews();return;}
+        recorderWebDialog=dialog;
+        LinearLayout panel=vertical();panel.setBackgroundColor(BG);panel.setPadding(dp(8),dp(8),dp(8),dp(8));
+        LinearLayout header=horizontal();rowButton(header,"Back",dialog::dismiss);rowButton(header,"Reload",web::reload);
+        rowButton(header,"Browser",()->{if(!signedIn()||!masterOnly())return;dialog.dismiss();try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(target.toASCIIString())));}catch(Exception e){toast("No browser available.");}});panel.addView(header);
+        TextView status=txt("Loading recorder login • "+target.getHost(),13,GOLD);panel.addView(status);gap(panel,4);
+        panel.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+        android.webkit.WebSettings settings=web.getSettings();
+        settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);settings.setBuiltInZoomControls(true);settings.setDisplayZoomControls(false);
+        settings.setSaveFormData(false);settings.setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
+        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
+        web.setWebChromeClient(new android.webkit.WebChromeClient(){
+            @Override public void onPermissionRequest(android.webkit.PermissionRequest request){request.deny();}
+        });
+        web.setWebViewClient(new android.webkit.WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView v,android.webkit.WebResourceRequest req){
+                boolean blocked=!sameRecorderWeb(target,req.getUrl().toString());
+                if(blocked&&req.isForMainFrame())status.setText("External page blocked. Reopen using the exact recorder web address, or use Browser.");
+                return blocked;
+            }
+            @Override public void onReceivedSslError(android.webkit.WebView v,android.webkit.SslErrorHandler h,android.net.http.SslError e){
+                h.cancel();status.setText("HTTPS certificate not trusted. Install a trusted recorder certificate; no security bypass.");
+            }
+            @Override public void onPageFinished(android.webkit.WebView v,String url){
+                if(sameRecorderWeb(target,url))status.setText("Recorder page loaded • sign in and select Live View (video not yet verified)");
+            }
+            @Override public void onReceivedError(android.webkit.WebView v,android.webkit.WebResourceRequest req,android.webkit.WebResourceError error){
+                if(req.isForMainFrame())status.setText("Recorder page unavailable • check web port, network or try Browser.");
+            }
+        });
+        web.setDownloadListener((url,agent,disposition,mime,length)->status.setText("Downloads and native browser plugins are not supported here."));
+        dialog.setOnDismissListener(d->{
+            boolean normal=recorderWebDialog==dialog;if(normal)recorderWebDialog=null;
+            try{web.stopLoading();web.onPause();web.clearHistory();web.clearCache(false);panel.removeView(web);web.destroy();}catch(Exception ignored){}
+            try{android.webkit.CookieManager.getInstance().removeSessionCookies(null);}catch(Exception ignored){}
+            if(normal&&foreground&&signedIn())schedulePreviews();
+        });
+        dialog.setContentView(panel);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);dialog.getWindow().setStatusBarColor(BG);}
+        web.loadUrl(target.toASCIIString());
+    }
     void directRecorder(String initial){directRecorder(initial,"",64);}
     void directRecorder(String initial,String model,int channels){directRecorder(initial,model,channels,8000,554,0);}
     void directRecorder(String initial,String model,int channels,int servicePort,int videoPort,int brandIndex){
@@ -1572,7 +1652,7 @@ public class MainActivity extends Activity {
     }
 
     void ptzDialog(Device d){if(!canView(d)||!allowed("ptz")){toast("PTZ permission required.");return;}if(d.onvif.isEmpty()||d.profile.isEmpty()){toast("Import this camera via ONVIF to enable PTZ controls.");return;}Uri uri=Uri.parse(d.url);String info=uri.getUserInfo();String[] creds=info==null?new String[]{"",""}:info.split(":",2);work("Connecting to PTZ service…",()->{Onvif c=new Onvif(d.onvif,creds[0],creds.length>1?creds[1]:"");c.connect();c.service(Onvif.PTZ);return c;},c->{LinearLayout panel=vertical();panel.setPadding(dp(16),dp(8),dp(16),dp(8));panel.addView(txt("Short movement steps • supported ONVIF PTZ profiles only",13,MUTED));java.util.concurrent.ExecutorService queue=java.util.concurrent.Executors.newSingleThreadExecutor();java.util.concurrent.atomic.AtomicBoolean busy=new java.util.concurrent.atomic.AtomicBoolean(false);class Move {void run(float x,float y,float z){if(!busy.compareAndSet(false,true)){toast("Wait for the current movement.");return;}queue.execute(()->{try{c.nudge(d.profile,x,y,z);runOnUiThread(()->toast("PTZ command accepted"));}catch(Exception e){runOnUiThread(()->toast("PTZ command rejected or unsupported."));}finally{busy.set(false);}});}}Move move=new Move();LinearLayout top=horizontal();rowButton(top,"↑",()->move.run(0,.15f,0));panel.addView(top);LinearLayout mid=horizontal();rowButton(mid,"←",()->move.run(-.15f,0,0));rowButton(mid,"↓",()->move.run(0,-.15f,0));rowButton(mid,"→",()->move.run(.15f,0,0));panel.addView(mid);LinearLayout zoom=horizontal();rowButton(zoom,"Zoom −",()->move.run(0,0,-.1f));rowButton(zoom,"Zoom +",()->move.run(0,0,.1f));panel.addView(zoom);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("PTZ • "+d.name).setView(panel).setPositiveButton("Close",null).create();dialog.setOnDismissListener(a->queue.shutdown());dialog.show();});}
-    void releasePlayers(){closeCloud();closeInlineLive();stopPreviewPlayback();closeGridStreams();ArrayList<ExoPlayer> old=new ArrayList<>(players);players.clear();closeCompatibility();for(ExoPlayer p:old)p.release();}
+    void releasePlayers(){closeRecorderWeb();closeCloud();closeInlineLive();stopPreviewPlayback();closeGridStreams();ArrayList<ExoPlayer> old=new ArrayList<>(players);players.clear();closeCompatibility();for(ExoPlayer p:old)p.release();}
     @Override protected void onStop(){super.onStop();foreground=false;handler.removeCallbacks(centralPoll);backgroundAt=android.os.SystemClock.elapsedRealtime();releasePlayers();}
     @Override protected void onPostResume(){super.onPostResume();if(!isFinishing()&&signedIn())UpdateChecker.resume(this);}
     @Override protected void onPause(){UpdateChecker.pause(this);super.onPause();}
