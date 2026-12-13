@@ -372,6 +372,7 @@ public class MainActivity extends Activity {
         addTile(list,dialog,"◎","Online devices","Find cameras and NVRs on your Wi-Fi",this::discoverOnvif);
         addTile(list,dialog,"＋","IP address / port","Enter device IP, username and password",()->directRecorder(""));
         addTile(list,dialog,"▣","Hikvision Web Live View","Open the NVR browser interface • no RTSP required",()->webRecorderSetup(""));
+        addTile(list,dialog,"▣","JAPZ Own Server","Self-hosted streaming server • no cloud subscription",this::addJapzGateway);
         addTile(list,dialog,"☁","Cloudflare Private Cloud","Connect your NVR using an authorized Cloudflare One private route",()->recorderRemoteSetup(""));
         addTile(list,dialog,"☁","Cloud / serial number","EZVIZ cloud developer connection or Hik-Connect setup",()->cloudProviders(""));
         addTile(list,dialog,"#","Serial number","Enter the serial printed on your device",this::manualSerial);
@@ -1166,6 +1167,7 @@ public class MainActivity extends Activity {
         f.addView(txt("View the same saved cameras on mobile data or another Wi-Fi network using a private VPN route. No public NVR ports are required.",14,MUTED));gap(f,12);
         f.addView(txt("1. Install cloudflared on an always-on Windows or Ubuntu PC on the NVR network. In Cloudflare Zero Trust create a private IP route for the NVR (its IPv4 address /32).\n\n2. Enroll the phone in your Cloudflare One organization in Traffic and DNS mode. Include that NVR IP in Split Tunnels and authorize only the required RTSP TCP port.\n\n3. Connect Cloudflare One on the phone, switch to mobile data, and test "+host+". Use the same NVR IP and device login; no public video hostname or Hikvision developer account is required.",14,WHITE));gap(f,12);
         addTile(f,d,"◎","Test remote connection","Check the saved NVR video service",()->{if(key.isEmpty())checkNvrIp();else testRecorderRemote(key);});
+        addTile(f,d,"▣","JAPZ Own Server","Connect to your self-hosted WireGuard video server",this::addJapzGateway);
         addTile(f,d,"◇","Open phone VPN settings","Connect the approved VPN app",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));}catch(Exception ex){toast("Open Android Settings > Network & internet > VPN.");}});
         addTile(f,d,"▤","Cloudflare setup guide","Official private IP route and client setup",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/cloudflared/connect-cidr/"))));
         addTile(f,d,"＋","Add NVR via Cloudflare","Use the NVR private IP after connecting Cloudflare One",()->directRecorder(""));
@@ -1190,20 +1192,20 @@ public class MainActivity extends Activity {
         if(value==null||!value.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
         String[] parts=value.split("\\.");int[] n=new int[4];
         for(int i=0;i<4;i++){n[i]=Integer.parseInt(parts[i]);if(n[i]>255||!parts[i].equals(String.valueOf(n[i])))return false;}
-        return n[0]==100&&n[1]>=64&&n[1]<=127;
+        return value.equals("10.66.0.1")||(n[0]==100&&n[1]>=64&&n[1]<=127);
     }
     void addJapzGateway(){
         if(!signedIn()||!masterOnly())return;
         LinearLayout form=vertical();form.setPadding(dp(20),dp(12),dp(20),dp(12));
-        form.addView(txt("Connect Tailscale on this phone first. Enter the credentials displayed by your authorized JAPZ gateway on the NVR network. This method needs no Hikvision developer account.",14,WHITE));gap(form,8);
+        form.addView(txt("Connect your self-hosted WireGuard VPN first (or existing legacy Tailscale). Enter the viewing credentials from your JAPZ server. No manufacturer developer account or paid cloud is required.",14,WHITE));gap(form,8);
         EditText name=field(form,"Recorder name","Office NVR","",InputType.TYPE_CLASS_TEXT);
-        EditText ip=field(form,"Gateway Tailscale IPv4","100.x.x.x","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        EditText ip=field(form,"JAPZ server VPN IPv4","10.66.0.1","10.66.0.1",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText channels=field(form,"Configured channels (1–64)","4","4",InputType.TYPE_CLASS_NUMBER);
         EditText user=field(form,"Gateway username","japzviewer","japzviewer",InputType.TYPE_CLASS_TEXT);
         EditText pw=field(form,"Gateway password","From the gateway setup","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);pw.setSaveEnabled(false);
         form.addView(txt("Port 8554 • encrypted VPN transport • one recorder per gateway. Video requires working authorized RTSP streams from the recorder.",12,MUTED));
         ScrollView scroll=new ScrollView(this);scroll.addView(form);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("JAPZ Private Cloud").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("JAPZ Own Server").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();
         dialog.setOnDismissListener(v->pw.setText(""));dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -1215,7 +1217,7 @@ public class MainActivity extends Activity {
             String group=(label.isEmpty()?"JAPZ Gateway":label)+" ("+host+")";
             ArrayList<Device> rows=new ArrayList<>();
             for(int i=1;i<=n;i++){
-                Device row=new Device("Channel "+i,auth+"/ch"+i+"/main");row.sub=base+"/ch"+i+"/sub";row.group=group;row.recorder=base;rows.add(row);
+                Device row=new Device("Channel "+i,auth+"/ch"+i+"/main");row.sub=auth+"/ch"+i+"/sub";row.group=group;row.recorder=base;rows.add(row);
             }
             dialog.dismiss();
             work("Connecting to private JAPZ gateway…",()->{
@@ -1223,7 +1225,7 @@ public class MainActivity extends Activity {
             },reachable->{
                 if(!signedIn()||!masterOnly())return;
                 if(reachable)saveDirectAndOpen(rows);
-                else new AlertDialog.Builder(this).setTitle("Gateway not reachable").setMessage("Connect the phone to the authorized Tailscale network. Check that the gateway is running and your network policy permits TCP 8554. No video has been verified.").setPositiveButton("Try again",(a,b)->addJapzGateway()).setNegativeButton("Close",null).show();
+                else new AlertDialog.Builder(this).setTitle("Gateway not reachable").setMessage("Connect the phone to your authorized WireGuard VPN. Check that the JAPZ server is running and its VPN firewall permits TCP 8554. No video has been verified.").setPositiveButton("Try again",(a,b)->addJapzGateway()).setNegativeButton("Close",null).show();
             });
         });
     }
