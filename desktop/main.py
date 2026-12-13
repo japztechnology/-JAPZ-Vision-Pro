@@ -3,7 +3,8 @@ import os
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
-import json, threading, time, queue, uuid, re, urllib.request, webbrowser, hashlib, sys, subprocess, shutil
+import json, threading, time, queue, uuid, re, urllib.request, webbrowser, hashlib, sys, subprocess, shutil, ctypes
+from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.error import HTTPError
@@ -17,9 +18,36 @@ import win32crypt
 BG="#10151c"; PANEL="#1a222e"; GOLD="#e8c36a"; WHITE="#f5f5f5"; MUTED="#9ba9bc"; LINE="#344153"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.2"
+VERSION="10.3"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
+LAYOUTS=(1,4,9,16,25,36,64)
+def brand_label(parent,size,background):
+    image=Image.open(Path(__file__).resolve().parent/"japz_brand.webp").convert("RGBA")
+    image.thumbnail((size,size),Image.Resampling.LANCZOS)
+    photo=ImageTk.PhotoImage(image,master=parent)
+    label=tk.Label(parent,image=photo,bg=background,borderwidth=0);label.image=photo
+    return label
+def keep_awake(enabled):
+    try:return bool(ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if enabled else 0x80000000))
+    except Exception:return False
+def view_defaults():return {"count":4,"page":0,"quality":"auto","rotate":0,"awake":False}
+def read_view(path):
+    result=view_defaults()
+    try:
+        data=json.loads(path.read_text(encoding="utf-8"))
+        if data.get("count") in LAYOUTS:result["count"]=data["count"]
+        if type(data.get("page")) is int:result["page"]=max(0,data["page"])
+        if data.get("quality") in ("auto","main","sub"):result["quality"]=data["quality"]
+        if data.get("rotate") in (0,10,30,60):result["rotate"]=data["rotate"]
+        result["awake"]=data.get("awake") is True
+    except Exception:pass
+    return result
+def write_view(path,data):
+    path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_name(path.name+"."+uuid.uuid4().hex+".tmp")
+    try:tmp.write_text(json.dumps(data),encoding="utf-8");os.replace(tmp,path)
+    finally:
+        if tmp.exists():tmp.unlink()
 def version_tuple(tag):
     if not re.fullmatch(r"(?:windows-)?v?[0-9]{1,6}(\.[0-9]{1,6}){0,2}",tag):return None
     parts=[int(x) for x in tag.removeprefix("windows-").lstrip("v").split(".")]
@@ -173,32 +201,45 @@ def valid_rtsp(url):
         u=urlsplit(url); return u.scheme=="rtsp" and bool(u.hostname) and not u.fragment and not any(c.isspace() for c in url) and (u.port is None or 1<=u.port<=65535)
     except ValueError: return False
 class Stream:
-    def __init__(self, url):
-        self.url=url; self.stop=threading.Event(); self.frames=queue.Queue(maxsize=1)
-        self.status="Connecting"; self.latest=None
-        threading.Thread(target=self.run,daemon=True).start()
+    def __init__(self,url,max_size=(1280,720),delay=0):
+        self.url=url;self.stop=threading.Event();self.frames=queue.Queue(maxsize=1)
+        self.status="Connecting";self.latest=None;self.size=(0,0);self.fps=0.0;self.last_frame=0.0;self.max_size=max_size;self.delay=delay
+        self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
     def run(self):
+        if self.stop.wait(self.delay):return
+        backoff=1
         while not self.stop.is_set():
             cap=None
             try:
+                self.status="Connecting"
                 cap=cv2.VideoCapture(self.url,cv2.CAP_FFMPEG,[cv2.CAP_PROP_OPEN_TIMEOUT_MSEC,5000,cv2.CAP_PROP_READ_TIMEOUT_MSEC,5000])
-                if not cap.isOpened(): self.status="Unavailable — retrying"
+                if not cap.isOpened():self.status="Unavailable"
                 else:
+                    start=time.monotonic();frames=0;last_display=0
                     while not self.stop.is_set():
                         ok,frame=cap.read()
-                        if not ok: self.status="Disconnected — retrying"; break
-                        self.status="Live"
-                        h,w=frame.shape[:2]; scale=min(1,1280/max(w,1),720/max(h,1))
-                        if scale<1: frame=cv2.resize(frame,(max(1,int(w*scale)),max(1,int(h*scale))),interpolation=cv2.INTER_AREA)
-                        rgb=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB); self.latest=rgb
-                        try: self.frames.get_nowait()
-                        except queue.Empty: pass
-                        try: self.frames.put_nowait(rgb)
-                        except queue.Full: pass
-            except Exception: self.status="Stream unavailable — retrying"
+                        if not ok:self.status="Disconnected";break
+                        now=time.monotonic();self.last_frame=now;self.status="Live";backoff=1
+                        h,w=frame.shape[:2];self.size=(w,h);frames+=1
+                        if now-start>=2:self.fps=frames/(now-start);start=now;frames=0
+                        if now-last_display<.1:continue
+                        last_display=now
+                        scale=min(1,self.max_size[0]/max(w,1),self.max_size[1]/max(h,1))
+                        if scale<1:frame=cv2.resize(frame,(max(1,int(w*scale)),max(1,int(h*scale))),interpolation=cv2.INTER_AREA)
+                        rgb=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB);self.latest=rgb
+                        try:self.frames.get_nowait()
+                        except queue.Empty:pass
+                        try:self.frames.put_nowait(rgb)
+                        except queue.Full:pass
+            except Exception:self.status="Stream unavailable"
             finally:
-                if cap is not None: cap.release()
-            self.stop.wait(3)
+                if cap is not None:cap.release()
+                self.latest=None;self.fps=0
+                try:self.frames.get_nowait()
+                except queue.Empty:pass
+            if not self.stop.is_set():self.status="Retrying"
+            self.stop.wait(backoff);backoff=min(30,backoff*2)
+        self.status="Stopped"
 SERVER="https://japz-vision-pro.japztechnology.workers.dev"
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -239,7 +280,7 @@ def auth_error(error):
 class Login:
     def __init__(self,root,smoke=False):
         self.root=root;self.smoke=smoke;self.busy=False;self.events=queue.Queue();self.session=None;self.dashboard=None;self.mode="login";self.email=""
-        root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("960x660");root.minsize(760,600)
+        root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("1040x740");root.minsize(820,690)
         root.protocol("WM_DELETE_WINDOW",self.close)
         self.render();self.poll_id=root.after(100,self.poll);self.updater=None if smoke else StartupUpdater(self)
     def render(self):
@@ -249,16 +290,18 @@ class Login:
         style.configure("Auth.TButton",background=GOLD,foreground=BG,borderwidth=0,padding=12,font=("Segoe UI",11,"bold"))
         style.map("Auth.TButton",background=[("active","#f8dc95"),("disabled","#70664e")])
         outer=tk.Frame(self.root,bg=BG);outer.pack(fill="both",expand=True,padx=24,pady=24)
-        brand=tk.Frame(outer,bg="#222519",width=320);brand.pack(side="left",fill="y");brand.pack_propagate(False)
-        tk.Label(brand,text="J",bg=GOLD,fg=BG,font=("Segoe UI",32,"bold"),width=2).pack(anchor="w",padx=28,pady=(36,18))
-        tk.Label(brand,text="JAPZ VISION PRO",fg=GOLD,bg="#222519",font=("Segoe UI",17,"bold")).pack(anchor="w",padx=28)
-        tk.Label(brand,text="Your cameras.\nOne secure workspace.",fg=WHITE,bg="#222519",font=("Segoe UI",23,"bold"),justify="left",wraplength=270).pack(anchor="w",padx=28,pady=24)
-        tk.Label(brand,text="WINDOWS  /  CUSTOMER ACCESS\nSame account as the mobile app",fg=MUTED,bg="#222519",justify="left",font=("Segoe UI",11),wraplength=260).pack(anchor="w",padx=28,pady=10)
+        brand=tk.Frame(outer,bg="#141d28",width=355);brand.pack(side="left",fill="y");brand.pack_propagate(False)
+        brand_label(brand,144,"#141d28").pack(anchor="w",padx=28,pady=(34,14))
+        tk.Label(brand,text="JAPZ VISION PRO",fg=GOLD,bg="#141d28",font=("Segoe UI",17,"bold")).pack(anchor="w",padx=28)
+        tk.Label(brand,text="See everything.\nStay connected.",fg=WHITE,bg="#141d28",font=("Segoe UI",26,"bold"),justify="left",wraplength=290).pack(anchor="w",padx=28,pady=20)
+        tk.Label(brand,text="LIVE VIEW  /  PLAYBACK  /  DEVICES",fg=GOLD,bg="#141d28",font=("Segoe UI",10,"bold")).pack(anchor="w",padx=28,pady=8)
+        tk.Label(brand,text="WINDOWS  /  CUSTOMER ACCESS\nSame account as the mobile app",fg=MUTED,bg="#141d28",justify="left",font=("Segoe UI",11),wraplength=260).pack(anchor="w",padx=28,pady=10)
         card=tk.Frame(outer,bg=PANEL);card.pack(side="left",fill="both",expand=True)
         form=tk.Frame(card,bg=PANEL);form.pack(fill="both",expand=True,padx=32,pady=20)
         mode=self.mode
         heading={"login":"Welcome back","forgot":"Reset password","reset":"Verify security code","register":"Create account","resend":"Verify email"}[mode]
-        tk.Label(form,text=heading,bg=PANEL,fg=WHITE,font=("Segoe UI",24,"bold")).pack(anchor="w")
+        tk.Label(form,text="PRIVATE CUSTOMER ACCESS",bg=PANEL,fg=GOLD,font=("Segoe UI",10,"bold")).pack(anchor="w",pady=(6,8))
+        tk.Label(form,text=heading,bg=PANEL,fg=WHITE,font=("Segoe UI",28,"bold")).pack(anchor="w")
         tk.Label(form,text="Use your JAPZ customer account",bg=PANEL,fg=MUTED,font=("Segoe UI",11)).pack(anchor="w",pady=(2,12))
         def field(key,label,value="",secret=False):
             tk.Label(form,text=label,bg=PANEL,fg=GOLD,font=("Segoe UI",10)).pack(anchor="w",pady=(6,2))
@@ -352,7 +395,10 @@ class App:
                     if messagebox.askyesno("Import existing cameras","An older local camera library exists in this Windows profile. Import a copy into the signed-in account only if you are authorized to access these cameras?",parent=root):save(load(STORE),self.store)
                 self.devices=load(self.store)
             except Exception:self.storage_ok=False;messagebox.showerror("Secure storage","Could not read encrypted devices. No data will be overwritten.")
-        self.workers=[];self.tiles=[];self.page=0;self.count=4;self.full=False;self.update_queue=queue.Queue();self.checking=False;self.override=None
+        self.workers=[];self.tiles=[];self.full=False;self.update_queue=queue.Queue();self.checking=False;self.override=None;self.paused=False
+        self.view_path=self.store.with_name("view.json");self.view=view_defaults() if smoke else read_view(self.view_path)
+        self.count=self.view["count"];self.page=self.view["page"];self.quality=self.view["quality"];self.rotate=self.view["rotate"];self.awake=self.view["awake"];self.next_rotate=time.monotonic()+max(1,self.rotate);self.events=deque(maxlen=500);self.stream_state={};self.selected_stream=None
+        if self.awake and not smoke and not keep_awake(True):self.awake=False
         style=ttk.Style(root);style.theme_use("clam")
         style.configure("TButton",padding=(10,8),background="#263343",foreground=WHITE,borderwidth=0,relief="flat",font=("Segoe UI",10))
         style.map("TButton",background=[("active","#3a4a60"),("disabled","#18212c")],foreground=[("disabled",MUTED)])
@@ -361,12 +407,14 @@ class App:
         style.configure("Selected.TButton",background="#5a4929",foreground=GOLD,font=("Segoe UI",10,"bold"))
         self.top=tk.Frame(root,bg=PANEL);self.top.pack(fill="x",padx=16,pady=(14,10))
         identity=tk.Frame(self.top,bg=PANEL);identity.pack(side="left",padx=16,pady=12)
-        tk.Label(identity,text="J",bg=GOLD,fg=BG,font=("Segoe UI",23,"bold"),width=2).pack(side="left",padx=(0,12))
+        brand_label(identity,62,PANEL).pack(side="left",padx=(0,12))
         brand=tk.Frame(identity,bg=PANEL);brand.pack(side="left")
         tk.Label(brand,text="JAPZ VISION PRO",fg=WHITE,bg=PANEL,font=("Segoe UI",19,"bold")).pack(anchor="w")
         tk.Label(brand,text="VIDEO MANAGEMENT SYSTEM  /  WINDOWS",fg=GOLD,bg=PANEL,font=("Segoe UI",9)).pack(anchor="w")
         self.clock=tk.Label(self.top,bg=PANEL,fg=WHITE,font=("Segoe UI",11));self.clock.pack(side="right",padx=18)
         ttk.Button(self.top,text="Updates",command=lambda:self.check_updates(True)).pack(side="right",padx=8)
+        ttk.Button(self.top,text="Events",command=self.show_events).pack(side="right",padx=4)
+        ttk.Button(self.top,text="Monitoring settings",command=self.monitor_settings).pack(side="right",padx=4)
         ttk.Button(self.top,text="Sign out",command=self.close).pack(side="right",padx=6)
         tk.Label(self.top,text="CUSTOMER ACCESS",bg="#203a32",fg=LIVE,padx=10,pady=6,font=("Segoe UI",9,"bold")).pack(side="right",padx=6)
         self.body=tk.Frame(root,bg=BG);self.body.pack(fill="both",expand=True,padx=16,pady=(0,14))
@@ -399,15 +447,15 @@ class App:
         self.toolbar=tk.Frame(self.right,bg=PANEL);self.toolbar.pack(fill="x",pady=(0,8))
         layouts=tk.Frame(self.toolbar,bg=PANEL);layouts.pack(side="left",padx=8,pady=8)
         self.layout_buttons={}
-        for n in [1,4,9,16]:
-            b=ttk.Button(layouts,text=str(n)+" CH",width=6,command=lambda n=n:self.layout(n));b.pack(side="left",padx=2);self.layout_buttons[n]=b
+        for n in LAYOUTS:
+            b=ttk.Button(layouts,text=str(n),width=3,command=lambda n=n:self.layout(n));b.pack(side="left",padx=1);self.layout_buttons[n]=b
         self.controls=tk.Frame(self.right,bg=BG);self.controls.pack(fill="x",pady=(0,8))
         self.range=tk.Label(self.controls,bg=BG,fg=MUTED,font=("Segoe UI",9));self.range.pack(side="left")
         for label,fn in [("Full screen",self.toggle),("Stop",self.pause_grid),("Reconnect",self.reconnect),("Next",lambda:self.shift(1)),("Previous",lambda:self.shift(-1))]:
             ttk.Button(self.controls,text=label,command=fn).pack(side="right",padx=(4,0))
         self.grid=tk.Frame(self.right,bg=BG);self.grid.pack(fill="both",expand=True)
         self.footer=tk.Label(self.right,text="",bg=BG,fg=MUTED,font=("Segoe UI",9),anchor="w");self.footer.pack(fill="x",pady=(6,0))
-        self.refresh();self.start_grid();self.tick_id=root.after(70,self.tick);root.protocol("WM_DELETE_WINDOW",self.close);root.bind("<Escape>",lambda _:self.escape());root.bind("<F11>",lambda _:self.toggle())
+        self.refresh();self.start_grid();self.tick_id=root.after(100,self.tick);root.protocol("WM_DELETE_WINDOW",self.close);root.bind("<Escape>",lambda _:self.escape());root.bind("<F11>",lambda _:self.toggle())
         self.update_id=None
     def selection_changed(self):
         state="normal" if self.selected() is not None else "disabled"
@@ -455,7 +503,9 @@ class App:
         i=self.selected()
         if i is None:return
         self.page=i;self.count=1;self.start_grid()
-    def layout(self,n):self.count=n;self.start_grid()
+    def layout(self,n):
+        if n not in LAYOUTS:return
+        self.count=n;self.start_grid()
     def shift(self,d):
         last=max(0,((len(self.devices)-1)//self.count)*self.count);self.page=max(0,min(last,self.page+d*self.count));self.start_grid()
     def toggle(self):
@@ -466,7 +516,7 @@ class App:
         if self.full:self.toggle()
     def stop(self):
         for w in self.workers:w.stop.set()
-        self.workers=[];self.tiles=[]
+        self.workers=[];self.tiles=[];self.stream_state={};self.selected_stream=None
         for x in self.grid.winfo_children():x.destroy()
     def replay(self):
         from tkinter import simpledialog
@@ -479,11 +529,11 @@ class App:
     def pause_grid(self):
         self.start_grid(self.override,paused=True)
     def start_grid(self,override=None,paused=False):
-        self.stop();self.override=override;items=self.devices if override is None else override
+        self.stop();self.override=override;self.paused=paused;items=self.devices if override is None else override
         if override is not None:self.count=1;self.page=0
         self.page=max(0,min(self.page,max(0,len(items)-1)));n=int(self.count**0.5)
         for k,b in self.layout_buttons.items():b.configure(style="Selected.TButton" if k==self.count else "TButton")
-        for i in range(4):
+        for i in range(8):
             self.grid.grid_rowconfigure(i,weight=1 if i<n else 0,uniform="rows" if i<n else "")
             self.grid.grid_columnconfigure(i,weight=1 if i<n else 0,uniform="cols" if i<n else "")
         for k in range(self.count):
@@ -491,8 +541,8 @@ class App:
             panel.grid(row=k//n,column=k%n,sticky="nsew",padx=4,pady=4);panel.pack_propagate(False)
             idx=self.page+k;d=items[idx] if idx<len(items) else None
             bar=tk.Frame(panel,bg=PANEL);bar.pack(fill="x")
-            tk.Label(bar,text=f"CH {idx+1:02d}",bg=PANEL,fg=GOLD,font=("Segoe UI",9,"bold")).pack(side="left",padx=8,pady=6)
-            status=tk.Label(bar,text="STOPPED" if paused else "CONNECTING" if d else "READY",bg=PANEL,fg=MUTED,font=("Segoe UI",9));status.pack(side="right",padx=8)
+            tk.Label(bar,text=f"CH {idx+1:02d}",bg=PANEL,fg=GOLD,font=("Segoe UI",8 if self.count>16 else 9,"bold")).pack(side="left",padx=3 if self.count>16 else 8,pady=4)
+            status=tk.Label(bar,text="STOPPED" if paused else "CONNECTING" if d else "READY",bg=PANEL,fg=MUTED,font=("Segoe UI",8 if self.count>16 else 9));status.pack(side="right",padx=3)
             tk.Label(bar,text=d["name"] if d else "Unassigned",fg=WHITE if d else MUTED,bg=PANEL,font=("Segoe UI",10,"bold")).pack(side="left")
             if not d or paused:
                 empty=tk.Frame(panel,bg="#0f1722");empty.pack(fill="both",expand=True,padx=1,pady=(0,1))
@@ -503,11 +553,44 @@ class App:
                 if self.count<=4 and paused and d:ttk.Button(center,text="Resume",command=self.reconnect).pack(pady=6)
                 continue
             image=tk.Label(panel,bg="#080c11",text="Connecting to camera…",fg=MUTED,compound="center");image.pack(fill="both",expand=True)
-            w=Stream((d.get("sub") or d["url"]) if self.count>1 else d["url"]);self.workers.append(w);self.tiles.append((w,image,status))
+            url=d["url"] if self.quality=="main" or (self.quality=="auto" and self.count==1) else (d.get("sub") or d["url"])
+            size=(320,180) if self.count>16 else (640,360) if self.count>4 else (1280,720)
+            w=Stream(url,size,min(k*.12,8));self.workers.append(w);self.tiles.append((w,image,status));self.stream_state[w]=("Connecting",d["name"])
+            image.bind("<Button-1>",lambda _,w=w,panel=panel:self.select_stream(w,panel))
             image.bind("<Button-3>",lambda _,w=w:self.snapshot(w))
             if override is None:image.bind("<Double-Button-1>",lambda _,idx=idx:self.focus_camera(idx))
-        self.range.config(text=f"{len(items)} cameras / {self.count} CH")
+        self.range.config(text=f"{len(items)} cameras / {self.count} CH / {self.quality.upper()}")
+        self.next_rotate=time.monotonic()+max(1,self.rotate)
+        if override is None and not paused:self.save_view()
         self.footer.config(text="F11 Full screen   •   Double-click camera to enlarge   •   Right-click live view for snapshot   •   V"+VERSION)
+    def select_stream(self,w,panel):
+        self.selected_stream=w
+        for tile in self.grid.winfo_children():tile.config(highlightbackground=GOLD if tile==panel else LINE)
+    def save_view(self):
+        if self.smoke:return
+        try:write_view(self.view_path,{"count":self.count,"page":self.page,"quality":self.quality,"rotate":self.rotate,"awake":self.awake})
+        except Exception:pass
+    def monitor_settings(self):
+        win=tk.Toplevel(self.root);win.title("Live monitoring settings");win.geometry("460x350");win.configure(bg=PANEL);win.transient(self.root);win.grab_set()
+        tk.Label(win,text="24/7 live monitoring",bg=PANEL,fg=GOLD,font=("Segoe UI",18,"bold")).pack(pady=14)
+        q=tk.StringVar(value=self.quality);r=tk.StringVar(value=str(self.rotate));a=tk.BooleanVar(value=self.awake)
+        for label,var,values in [("Stream quality",q,("auto","main","sub")),("Auto-switch page (seconds; 0 = off)",r,("0","10","30","60"))]:
+            tk.Label(win,text=label,bg=PANEL,fg=WHITE).pack(anchor="w",padx=20,pady=(8,2));ttk.Combobox(win,textvariable=var,values=values,state="readonly").pack(fill="x",padx=20)
+        tk.Checkbutton(win,text="Prevent Windows sleep during monitoring",variable=a,bg=PANEL,fg=WHITE,selectcolor=BG,activebackground=PANEL,activeforeground=WHITE).pack(anchor="w",padx=20,pady=12)
+        tk.Label(win,text="Requires a valid account session and reachable cameras.",bg=PANEL,fg=MUTED,wraplength=400).pack()
+        def apply():
+            self.quality=q.get();self.rotate=int(r.get());self.awake=a.get()
+            if not self.smoke and not keep_awake(self.awake):self.awake=False;messagebox.showwarning("Power settings","Windows sleep override unavailable.",parent=win)
+            win.destroy();self.save_view();self.start_grid(self.override,paused=self.paused)
+        ttk.Button(win,text="Apply settings",style="Gold.TButton",command=apply).pack(pady=12)
+    def show_events(self):
+        win=tk.Toplevel(self.root);win.title("Connection events");win.geometry("680x460");win.configure(bg=PANEL)
+        tk.Label(win,text="Live connection history (current session)",bg=PANEL,fg=GOLD,font=("Segoe UI",16,"bold")).pack(pady=10)
+        table=ttk.Treeview(win,columns=("time","camera","status"),show="headings")
+        for k,width in (("time",160),("camera",230),("status",220)):table.heading(k,text=k.title());table.column(k,width=width)
+        table.pack(fill="both",expand=True,padx=10,pady=10)
+        for event in reversed(self.events):table.insert("","end",values=event)
+        ttk.Button(win,text="Close",command=win.destroy).pack(pady=8)
     def focus_camera(self,idx):
         self.count=1;self.page=idx;self.start_grid()
     def snapshot(self,w):
@@ -565,20 +648,29 @@ class App:
                     except Exception:self.auth_events.put(False)
                 threading.Thread(target=validate,daemon=True).start()
         self.clock.config(text=time.strftime("%d %b %Y  |  %H:%M:%S"))
-        live=sum(w.status=="Live" for w in self.workers);self.stats.config(text=f"{live} LIVE  /  {len(self.devices)} SAVED")
+        live=sum(w.status=="Live" for w in self.workers);self.stats.config(text=f"{live} LIVE  /  {len(self.workers)-live} CONNECTING  /  {len(self.devices)} SAVED")
+        if self.rotate and not self.paused and self.override is None and len(self.devices)>self.count and time.monotonic()>=self.next_rotate:
+            self.page=0 if self.page+self.count>=len(self.devices) else self.page+self.count;self.start_grid()
         try:
             manual,result=self.update_queue.get_nowait();self.update_result(manual,result)
         except queue.Empty:pass
         for w,label,status in self.tiles:
-            status.config(text=w.status.upper(),fg=LIVE if w.status=="Live" else MUTED)
+            previous,name=self.stream_state.get(w,("", "Camera"))
+            if previous!=w.status:self.events.append((time.strftime("%Y-%m-%d %H:%M:%S"),name,w.status));self.stream_state[w]=(w.status,name)
+            detail=f"{w.size[0]}x{w.size[1]} / {w.fps:.0f} fps" if w.status=="Live" and self.count<=4 else w.status.upper()
+            status.config(text=detail,fg=LIVE if w.status=="Live" else MUTED)
             if w.status!="Live":label.configure(text=w.status,image="");label.image=None
             try:
-                frame=w.frames.get_nowait();img=Image.fromarray(frame);img.thumbnail((max(1,label.winfo_width()),max(1,label.winfo_height())));photo=ImageTk.PhotoImage(img);label.configure(image=photo,text="");label.image=photo
+                frame=w.frames.get_nowait()
+                if w.status!="Live":continue
+                img=Image.fromarray(frame);img.thumbnail((max(1,label.winfo_width()),max(1,label.winfo_height())));photo=ImageTk.PhotoImage(img);label.configure(image=photo,text="");label.image=photo
             except queue.Empty:pass
-        self.tick_id=self.root.after(70,self.tick)
+        self.tick_id=self.root.after(100,self.tick)
     def close(self,reason=""):
         if self.closed:return
-        self.closed=True;self.stop()
+        self.closed=True
+        if not self.smoke:keep_awake(False)
+        self.stop()
         for aid in (self.tick_id,self.update_id):
             if aid is not None:
                 try:self.root.after_cancel(aid)
@@ -599,13 +691,13 @@ if __name__=="__main__":
         except ValueError:pass
         session=Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"customer","enabled":1}})
         login.open_dashboard(session);app=login.dashboard;root.update_idletasks()
-        for n in (1,4,9,16):
+        for n in LAYOUTS:
             app.layout(n);root.update_idletasks();assert len(app.grid.winfo_children())==n
         app.search.set("no-match");root.update_idletasks();assert not app.filtered
-        app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==16
+        app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.2")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.3")==version_tuple(VERSION)
         app.close();assert login.dashboard is None and login.session is None
         login.close()
     else:
