@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
-import json, threading, time, queue, uuid, re, urllib.request, webbrowser, hashlib
+import json, threading, time, queue, uuid, re, urllib.request, webbrowser, hashlib, sys, subprocess, shutil
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.error import HTTPError
@@ -17,7 +17,7 @@ import win32crypt
 BG="#10151c"; PANEL="#1a222e"; GOLD="#e8c36a"; WHITE="#f5f5f5"; MUTED="#9ba9bc"; LINE="#344153"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.1"
+VERSION="10.2"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 def version_tuple(tag):
@@ -74,6 +74,90 @@ def download_update(tag,url,destination):
         return str(target)
     finally:
         if temp.exists():temp.unlink()
+def file_digest(path):
+    h=hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda:f.read(1024*1024),b""):h.update(chunk)
+    return h.hexdigest()
+def update_environment():
+    env=os.environ.copy();env["PYINSTALLER_RESET_ENVIRONMENT"]="1";return env
+def apply_update(target_name,expected):
+    # Only replace a portable EXE in the same folder as this verified staged updater.
+    source=Path(sys.executable).resolve();target=Path(target_name).resolve()
+    if not re.fullmatch(r"\.japz-update-[a-f0-9]{32}\.exe",source.name) or source.parent!=target.parent or target==source or target.suffix.lower()!=".exe" or not target.is_file() or not re.fullmatch(r"[a-f0-9]{64}",expected) or file_digest(source)!=expected:
+        raise ValueError("Invalid update request")
+    pending=target.with_name(".japz-replace-"+uuid.uuid4().hex+".tmp")
+    try:
+        shutil.copyfile(source,pending)
+        if file_digest(pending)!=expected:raise ValueError("Update verification failed")
+        deadline=time.monotonic()+60
+        while True:
+            try:os.replace(pending,target);break
+            except PermissionError:
+                if time.monotonic()>=deadline:raise
+                time.sleep(.5)
+        subprocess.Popen([str(target)],cwd=str(target.parent),env=update_environment())
+    finally:
+        if pending.exists():pending.unlink()
+def stage_update(tag,url):
+    if not getattr(sys,"frozen",False):raise RuntimeError("Run the packaged Windows executable")
+    target=Path(sys.executable).resolve()
+    staged=target.parent/(".japz-update-"+uuid.uuid4().hex+".exe")
+    download_update(tag,url,staged)
+    return str(staged),str(target),file_digest(staged)
+class StartupUpdater:
+    def __init__(self,login):
+        self.login=login;self.root=login.root;self.events=queue.Queue();self.busy=False;self.deferred=set();self.closed=False
+        self.poll_id=self.root.after(150,self.poll);self.start_id=self.root.after(600,self.check);self.period_id=self.root.after(3600000,self.periodic)
+    def periodic(self):
+        if self.closed:return
+        self.check()
+        self.period_id=self.root.after(3600000,self.periodic)
+    def check(self,manual=False):
+        if self.closed or self.busy:return
+        self.busy=True
+        def run():
+            try:self.events.put(("check",manual,check_release()))
+            except Exception:self.events.put(("check",manual,("error","","")))
+        threading.Thread(target=run,daemon=True).start()
+    def parent(self):
+        return self.login.dashboard.root if self.login.dashboard else self.root
+    def poll(self):
+        if self.closed:return
+        try:
+            kind,manual,result=self.events.get_nowait();self.busy=False
+            if kind!="check" and getattr(self,"progress",None):self.progress.destroy();self.progress=None
+            if kind=="check":
+                status,tag,url=result
+                if status=="update" and (manual or tag not in self.deferred):self.offer(tag,url)
+                elif manual:messagebox.showinfo("JAPZ updates",{"current":"Windows is up to date (V"+VERSION+").","missing":"No compatible Windows release found.","error":"Unable to check updates. Check your internet connection."}.get(status,"No update available."),parent=self.parent())
+            elif kind=="ready":
+                staged,target,digest=result
+                try:
+                    subprocess.Popen([staged,"--apply-update",target,digest],cwd=str(Path(target).parent),env=update_environment())
+                    self.login.exit_for_update();return
+                except Exception:messagebox.showerror("Update","Unable to start the verified updater. Download the EXE from the official release page.",parent=self.parent())
+            else:messagebox.showerror("Update failed","Could not download or verify the update, or this folder is not writable. Download the EXE manually from the official release page.",parent=self.parent())
+        except queue.Empty:pass
+        if not self.closed:self.poll_id=self.root.after(150,self.poll)
+    def offer(self,tag,url):
+        self.deferred.add(tag)
+        ok=messagebox.askyesno("JAPZ Vision Pro update",f"New Windows version: {tag.removeprefix('windows-')}\nInstalled: V{VERSION}\n\nUpdate now? The EXE will download, verify its published SHA-256 checksum, replace the current portable EXE, and restart. Camera data stays unchanged. The publisher's EXE is not code-signed.\n\nYes = Update now    No = Later",parent=self.parent())
+        if not ok:return
+        self.busy=True
+        self.progress=tk.Toplevel(self.parent());self.progress.title("Updating JAPZ Vision Pro");self.progress.geometry("440x170");self.progress.configure(bg=PANEL);self.progress.transient(self.parent());self.progress.grab_set()
+        tk.Label(self.progress,text="Downloading and verifying update…",bg=PANEL,fg=GOLD,font=("Segoe UI",13,"bold")).pack(pady=22)
+        bar=ttk.Progressbar(self.progress,mode="indeterminate",length=330);bar.pack(pady=8);bar.start(15)
+        self.progress.protocol("WM_DELETE_WINDOW",lambda:None)
+        def worker():
+            try:self.events.put(("ready",True,stage_update(tag,url)))
+            except Exception:self.events.put(("failure",True,None))
+        threading.Thread(target=worker,daemon=True).start()
+    def stop(self):
+        self.closed=True
+        for aid in (self.poll_id,self.start_id,self.period_id):
+            try:self.root.after_cancel(aid)
+            except tk.TclError:pass
 def load(store=STORE):
     if not store.exists(): return []
     return json.loads(win32crypt.CryptUnprotectData(store.read_bytes(),None,None,None,0)[1].decode("utf-8"))
@@ -157,7 +241,7 @@ class Login:
         self.root=root;self.smoke=smoke;self.busy=False;self.events=queue.Queue();self.session=None;self.dashboard=None;self.mode="login";self.email=""
         root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("960x660");root.minsize(760,600)
         root.protocol("WM_DELETE_WINDOW",self.close)
-        self.render();self.poll_id=root.after(100,self.poll)
+        self.render();self.poll_id=root.after(100,self.poll);self.updater=None if smoke else StartupUpdater(self)
     def render(self):
         for child in self.root.winfo_children():child.destroy()
         self.fields={};self.root.title("JAPZ Vision Pro | Secure sign in")
@@ -195,6 +279,8 @@ class Login:
         links=tk.Frame(form,bg=PANEL);links.pack(fill="x",pady=8)
         for label,target in ([("Forgot password?","forgot"),("Create account","register"),("Resend verification","resend")] if mode=="login" else [("Back to sign in","login")]):
             tk.Button(links,text=label,command=lambda target=target:self.switch(target),bg=PANEL,fg=GOLD,activebackground=PANEL,activeforeground=WHITE,relief="flat",cursor="hand2",font=("Segoe UI",9)).pack(side="left")
+        tk.Label(form,text="Windows V"+VERSION,bg=PANEL,fg=MUTED,font=("Segoe UI",9)).pack(anchor="w")
+        tk.Button(form,text="Check for updates",command=lambda:self.updater.check(True) if self.updater else None,bg=PANEL,fg=GOLD,relief="flat").pack(anchor="w")
         self.root.bind("<Return>",lambda _:self.perform());self.fields["email"].focus_set()
     def switch(self,mode):
         if self.busy:return
@@ -235,21 +321,29 @@ class Login:
     def open_dashboard(self,session):
         self.session=session;self.root.withdraw();self.root.unbind("<Return>")
         win=tk.Toplevel(self.root)
-        self.dashboard=App(win,smoke=self.smoke,session=session,on_logout=self.return_to_login)
+        self.dashboard=App(win,smoke=self.smoke,session=session,on_logout=self.return_to_login,updater=self.updater)
     def return_to_login(self,reason=""):
         session=self.session;self.session=None;self.dashboard=None
         if session and not self.smoke:threading.Thread(target=session.revoke,daemon=True).start()
         self.mode="login";self.busy=False;self.render();self.root.deiconify()
         self.status.config(text=reason or "Signed out. Sign in to reopen your workspace.")
+    def exit_for_update(self):
+        if self.dashboard:
+            self.dashboard.on_logout=None;self.dashboard.close();self.dashboard=None
+        if self.session and not self.smoke:
+            # Server token remains bounded by expiry if revocation cannot finish on exit.
+            threading.Thread(target=self.session.revoke,daemon=True).start();self.session=None
+        self.close()
     def close(self):
         if self.dashboard:self.dashboard.close();return
+        if self.updater:self.updater.stop()
         try:self.root.after_cancel(self.poll_id)
         except tk.TclError:pass
         self.root.destroy()
 class App:
-    def __init__(self,root,smoke=False,session=None,on_logout=None):
+    def __init__(self,root,smoke=False,session=None,on_logout=None,updater=None):
         if not smoke and session is None:raise ValueError("Customer authentication required")
-        self.root=root;self.session=session;self.on_logout=on_logout;self.closed=False;self.smoke=smoke;self.auth_events=queue.Queue();self.auth_checking=False;self.next_auth=time.monotonic()+45;self.store=session.store if session else STORE
+        self.root=root;self.session=session;self.on_logout=on_logout;self.updater=updater;self.closed=False;self.smoke=smoke;self.auth_events=queue.Queue();self.auth_checking=False;self.next_auth=time.monotonic()+45;self.store=session.store if session else STORE
         root.title("JAPZ Vision Pro | Windows "+VERSION);root.geometry("1360x820");root.minsize(1040,640);root.configure(bg=BG)
         self.devices=[];self.storage_ok=True
         if not smoke:
@@ -314,7 +408,7 @@ class App:
         self.grid=tk.Frame(self.right,bg=BG);self.grid.pack(fill="both",expand=True)
         self.footer=tk.Label(self.right,text="",bg=BG,fg=MUTED,font=("Segoe UI",9),anchor="w");self.footer.pack(fill="x",pady=(6,0))
         self.refresh();self.start_grid();self.tick_id=root.after(70,self.tick);root.protocol("WM_DELETE_WINDOW",self.close);root.bind("<Escape>",lambda _:self.escape());root.bind("<F11>",lambda _:self.toggle())
-        self.update_id=root.after(900,lambda:self.check_updates(False)) if not smoke else None
+        self.update_id=None
     def selection_changed(self):
         state="normal" if self.selected() is not None else "disabled"
         for b in self.action_buttons:b.configure(state=state)
@@ -424,6 +518,7 @@ class App:
             try:Image.fromarray(frame).save(path)
             except Exception:messagebox.showerror("Snapshot","Unable to save image.")
     def check_updates(self,manual=False):
+        if self.updater:self.updater.check(manual);return
         if self.checking:return
         self.checking=True
         def worker():
@@ -491,7 +586,11 @@ class App:
         self.root.destroy()
         if self.on_logout:self.on_logout(reason)
 if __name__=="__main__":
-    import sys
+    if len(sys.argv)==4 and sys.argv[1]=="--apply-update":
+        try:apply_update(sys.argv[2],sys.argv[3])
+        except Exception:
+            root=tk.Tk();root.withdraw();messagebox.showerror("JAPZ update","Automatic replacement failed. The original EXE remains usable unless replacement already completed. Download the latest EXE manually from the official release page.");root.destroy()
+        sys.exit(0)
     root=tk.Tk()
     if "--smoke-test" in sys.argv:
         login=Login(root,smoke=True);root.update_idletasks();assert login.dashboard is None
@@ -506,7 +605,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==16
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.1")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.2")==version_tuple(VERSION)
         app.close();assert login.dashboard is None and login.session is None
         login.close()
     else:
