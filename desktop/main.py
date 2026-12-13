@@ -19,7 +19,7 @@ import onvif_local
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.13"
+VERSION="10.14"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -189,36 +189,71 @@ def check_release():
     if not candidates:raise ValueError("No published Windows release found")
     v,tag,url=max(candidates);update_log("Latest Windows release: "+tag)
     return ("update",tag,url) if v>version_tuple(VERSION) else ("current",tag,"")
+def valid_download_host(url):
+    final=urlsplit(url)
+    return final.scheme=="https" and final.hostname in ("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com") and final.username is None and final.password is None
 def read_update_asset(url,limit,output=None):
-    req=urllib.request.Request(url,headers={"User-Agent":"JAPZ-Vision-Pro"})
+    if not valid_download_host(url):raise ValueError("Invalid download URL")
+    req=urllib.request.Request(url,headers={"User-Agent":"JAPZ-Vision-Pro-Windows/"+VERSION,"Accept-Encoding":"identity"})
     digest=hashlib.sha256()
-    with urllib.request.urlopen(req,timeout=30) as response:
-        final=urlsplit(response.geturl())
-        if final.scheme!="https" or final.hostname not in ("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"):raise ValueError("Unexpected download host")
-        total=0; chunks=[]
-        while True:
-            chunk=response.read(65536)
-            if not chunk:break
-            total+=len(chunk)
-            if total>limit:raise ValueError("Download too large")
-            digest.update(chunk)
-            if output is None:chunks.append(chunk)
-            else:output.write(chunk)
-        if not total:raise ValueError("Empty download")
-    return (b"".join(chunks) if output is None else digest.hexdigest())
+    try:
+        with urllib.request.urlopen(req,timeout=45) as response:
+            if not valid_download_host(response.geturl()):raise ValueError("Unexpected download host")
+            total=0;chunks=[]
+            while True:
+                chunk=response.read(65536)
+                if not chunk:break
+                total+=len(chunk)
+                if total>limit:raise ValueError("Download too large")
+                digest.update(chunk)
+                if output is None:chunks.append(chunk)
+                else:output.write(chunk)
+            if not total:raise ValueError("Empty download")
+        return b"".join(chunks) if output is None else digest.hexdigest()
+    except (OSError,ValueError) as e:
+        update_log("Python asset download failed: "+type(e).__name__+"; trying Windows curl")
+        if output is not None:output.seek(0);output.truncate()
+        import tempfile
+        curl=Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32"/"curl.exe"
+        if not curl.is_file():raise OSError("Windows curl unavailable; Python download failed") from e
+        with tempfile.TemporaryDirectory() as directory:
+            target=Path(directory)/"asset"
+            args=[str(curl),"--disable","--silent","--show-error","--fail","--location","--max-redirs","5","--proto","=https","--proto-redir","=https","--connect-timeout","20","--max-time","600","--max-filesize",str(limit),"--retry","2","--output",str(target),"--write-out","%{url_effective}",url]
+            r=subprocess.run(args,capture_output=True,timeout=650,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            if r.returncode!=0:raise OSError("Windows curl failed, exit "+str(r.returncode))
+            if not valid_download_host(r.stdout.decode("utf-8").strip()):raise ValueError("Unexpected download host")
+            if not target.exists() or not 0<target.stat().st_size<=limit:raise ValueError("Invalid download size")
+            if output is None:return target.read_bytes()
+            actual=file_digest(target)
+            with target.open("rb") as f:shutil.copyfileobj(f,output)
+            return actual
+def checksum_from_text(sums):
+    for line in sums.lstrip("\ufeff").splitlines():
+        parts=line.split()
+        if len(parts)==2 and parts[1].lstrip("*")==UPDATE_ASSET and re.fullmatch(r"[0-9a-fA-F]{64}",parts[0]):return parts[0].lower()
+    raise ValueError("Checksum missing")
+def expected_checksum(tag,url):
+    expected=None
+    try:
+        data=metadata(UPDATE_MANIFEST,65536)
+        _,manifest_tag,_=manifest_candidate(data)
+        if manifest_tag==tag:expected=data["sha256"]
+    except Exception:update_log("Matching feed checksum unavailable")
+    try:published=checksum_from_text(read_update_asset(url.rsplit("/",1)[0]+"/SHA256SUMS.txt",65536).decode("utf-8-sig"))
+    except Exception:
+        if expected is None:raise
+        update_log("Using matching published feed checksum");return expected
+    if expected is not None and expected!=published:raise ValueError("Published checksums disagree")
+    return published
 def download_update(tag,url,destination):
     expected_url="https://github.com/"+REPO+"/releases/download/"+tag+"/"+UPDATE_ASSET
-    if url!=expected_url or version_tuple(tag) is None:raise ValueError("Invalid release URL")
-    sums=read_update_asset(expected_url.rsplit("/",1)[0]+"/SHA256SUMS.txt",65536).decode("ascii")
-    expected=None
-    for line in sums.splitlines():
-        parts=line.split()
-        if len(parts)==2 and parts[1].lstrip("*")==UPDATE_ASSET and re.fullmatch(r"[0-9a-f]{64}",parts[0]):expected=parts[0]
-    if expected is None:raise ValueError("Checksum missing")
+    if url!=expected_url or version_tuple(tag) is None or not tag.startswith("windows-v"):raise ValueError("Invalid release URL")
+    expected=expected_checksum(tag,expected_url)
     target=Path(destination);temp=target.with_name(target.name+"."+uuid.uuid4().hex+".part")
     try:
         with temp.open("xb") as f:actual=read_update_asset(url,250*1024*1024,f)
         if actual!=expected:raise ValueError("Checksum mismatch")
+        if file_digest(temp)!=expected:raise ValueError("Written file checksum mismatch")
         os.replace(temp,target)
         return str(target)
     finally:
@@ -358,7 +393,10 @@ class StartupUpdater:
                     update_log("Started independent update process")
                     self.login.exit_for_update();return
                 except Exception as e:update_log("Updater launch failed: "+str(e));messagebox.showerror("Update","Unable to start verified updater. See update.log in your JAPZ data folder.",parent=self.parent())
-            else:messagebox.showerror("Update failed","Could not download or verify the update. Details: "+str(ROOT/"update.log"),parent=self.parent())
+            else:
+                if messagebox.askyesno("Update failed","Could not download or verify the update. Details: "+str(ROOT/"update.log")+"\n\nOpen update diagnostics?",parent=self.parent()):
+                    try:os.startfile(str(ROOT/"update.log"))
+                    except OSError:pass
         except queue.Empty:pass
         if not self.closed:self.poll_id=self.root.after(150,self.poll)
     def offer(self,tag,url):
@@ -1222,7 +1260,8 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.13")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.14")==version_tuple(VERSION)
+        assert checksum_from_text("\ufeff"+ "a"*64+"  "+UPDATE_ASSET)=="a"*64
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
         assert onvif_local.local_ip("8.8.8.8") is None
         assert onvif_local.stream_url("rtsp://192.168.1.20:554/live","192.168.1.20","user","p@ss").endswith("user:p%40ss@192.168.1.20:554/live")
