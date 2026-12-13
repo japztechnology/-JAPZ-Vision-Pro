@@ -371,7 +371,7 @@ public class MainActivity extends Activity {
         addTile(list,dialog,"▣","Scan QR code","Use the camera to scan the device label",this::startQrCamera);
         addTile(list,dialog,"◎","Online devices","Find cameras and NVRs on your Wi-Fi",this::discoverOnvif);
         addTile(list,dialog,"＋","IP address / port","Enter device IP, username and password",()->directRecorder(""));
-        addTile(list,dialog,"☁","JAPZ Private Cloud","Connect a private JAPZ video gateway over Tailscale",this::addJapzGateway);
+        addTile(list,dialog,"☁","Cloudflare Private Cloud","Connect your NVR using an authorized Cloudflare One private route",()->recorderRemoteSetup(""));
         addTile(list,dialog,"☁","Cloud / serial number","EZVIZ cloud developer connection or Hik-Connect setup",()->cloudProviders(""));
         addTile(list,dialog,"#","Serial number","Enter the serial printed on your device",this::manualSerial);
         addTile(list,dialog,"▤","QR image","Choose a saved QR code from gallery",this::pickQrImage);
@@ -1135,12 +1135,13 @@ public class MainActivity extends Activity {
         android.app.Dialog d=connectionPanel(f,false);
         f.addView(bold("Remote viewing",22,WHITE));gap(f,8);
         f.addView(txt("View the same saved cameras on mobile data or another Wi-Fi network using a private VPN route. No public NVR ports are required.",14,MUTED));gap(f,12);
-        f.addView(txt("1. Install Tailscale or your approved company VPN on an always-on gateway at the recorder site.\n\n2. Authorize access only to the recorder addresses and required video ports. Configure and approve the subnet route.\n\n3. Connect the phone to that VPN, switch to mobile data, and test "+host+". Use the same saved camera list.",14,WHITE));gap(f,12);
+        f.addView(txt("1. Install cloudflared on an always-on Windows or Ubuntu PC on the NVR network. In Cloudflare Zero Trust create a private IP route for the NVR (its IPv4 address /32).\n\n2. Enroll the phone in your Cloudflare One organization in Traffic and DNS mode. Include that NVR IP in Split Tunnels and authorize only the required RTSP TCP port.\n\n3. Connect Cloudflare One on the phone, switch to mobile data, and test "+host+". Use the same NVR IP and device login; no public video hostname or Hikvision developer account is required.",14,WHITE));gap(f,12);
         addTile(f,d,"◎","Test remote connection","Check the saved NVR video service",()->{if(key.isEmpty())checkNvrIp();else testRecorderRemote(key);});
         addTile(f,d,"◇","Open phone VPN settings","Connect the approved VPN app",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));}catch(Exception ex){toast("Open Android Settings > Network & internet > VPN.");}});
-        addTile(f,d,"▤","Gateway setup guide","Official subnet router configuration",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tailscale.com/docs/features/subnet-routers/how-to/setup"))));
+        addTile(f,d,"▤","Cloudflare setup guide","Official private IP route and client setup",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/cloudflared/connect-cidr/"))));
+        addTile(f,d,"＋","Add NVR via Cloudflare","Use the NVR private IP after connecting Cloudflare One",()->directRecorder(""));
         addTile(f,d,"☁","Manufacturer cloud","Separate developer authorization required",()->cloudProviders(""));
-        f.addView(txt("JAPZ does not create the VPN or cloud account automatically. Keep the gateway online and use only authorized cameras.",12,MUTED));
+        f.addView(txt("Cloudflare Workers login is separate from private network access. JAPZ does not provision the tunnel or enroll the phone automatically. Compatible RTSP video is required; Cloudflare cannot decrypt proprietary video. Keep the connector online.",12,MUTED));
         Button close=button("Close",d::dismiss);f.addView(close,lp(-1,dp(46)));d.show();
     }
     void testRecorderRemote(String key){
