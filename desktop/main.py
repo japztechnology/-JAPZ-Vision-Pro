@@ -18,7 +18,7 @@ import win32crypt
 BG="#10151c"; PANEL="#1a222e"; GOLD="#e8c36a"; WHITE="#f5f5f5"; MUTED="#9ba9bc"; LINE="#344153"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.3"
+VERSION="10.4"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -109,6 +109,42 @@ def file_digest(path):
     return h.hexdigest()
 def update_environment():
     env=os.environ.copy();env["PYINSTALLER_RESET_ENVIRONMENT"]="1";return env
+def installed_exe():
+    return ROOT/"Application"/UPDATE_ASSET
+def create_shortcut(target,folder=None):
+    import win32com.client
+    shell=win32com.client.Dispatch("WScript.Shell")
+    folder=Path(folder) if folder is not None else Path(shell.SpecialFolders("Desktop"))
+    if not folder.is_dir():raise OSError("Desktop folder unavailable")
+    target=Path(target).resolve()
+    link=folder/"JAPZ Vision Pro.lnk"
+    if link.exists():
+        previous=shell.CreateShortcut(str(link))
+        if os.path.normcase(previous.TargetPath)!=os.path.normcase(str(target)):
+            link=folder/"JAPZ Vision Pro (Windows).lnk"
+            if link.exists() and os.path.normcase(shell.CreateShortcut(str(link)).TargetPath)!=os.path.normcase(str(target)):
+                raise FileExistsError("Existing shortcut belongs to another application")
+    shortcut=shell.CreateShortcut(str(link))
+    shortcut.TargetPath=str(target);shortcut.WorkingDirectory=str(target.parent)
+    shortcut.IconLocation=str(target)+",0";shortcut.Description="JAPZ Vision Pro | Professional video monitoring"
+    shortcut.Save()
+    return link
+def install_desktop_app():
+    if not getattr(sys,"frozen",False):raise RuntimeError("Use the Windows EXE")
+    source=Path(sys.executable).resolve();target=installed_exe().resolve()
+    if source!=target and not target.exists():
+        target.parent.mkdir(parents=True,exist_ok=True)
+        pending=target.with_name(".japz-install-"+uuid.uuid4().hex+".tmp")
+        try:
+            shutil.copyfile(source,pending)
+            if file_digest(pending)!=file_digest(source):raise ValueError("Copy verification failed")
+            # Never overwrite another running or previously installed executable.
+            try:os.rename(pending,target)
+            except FileExistsError:pass
+        finally:
+            if pending.exists():pending.unlink()
+    link=create_shortcut(target)
+    return target,link
 def apply_update(target_name,expected):
     # Only replace a portable EXE in the same folder as this verified staged updater.
     source=Path(sys.executable).resolve();target=Path(target_name).resolve()
@@ -283,6 +319,26 @@ class Login:
         root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("1040x740");root.minsize(820,690)
         root.protocol("WM_DELETE_WINDOW",self.close)
         self.render();self.poll_id=root.after(100,self.poll);self.updater=None if smoke else StartupUpdater(self)
+        if not smoke and getattr(sys,"frozen",False) and Path(sys.executable).resolve()!=installed_exe().resolve() and not (ROOT/"desktop-setup-offered").exists():root.after(250,self.offer_desktop_setup)
+    def offer_desktop_setup(self):
+        if self.busy or self.dashboard or (self.updater and self.updater.busy):return
+        if messagebox.askyesno("JAPZ Vision Pro desktop setup","Save JAPZ Vision Pro in your Windows user profile and create a desktop shortcut with the original JAPZ logo? No administrator access is required. Future updates will use the same application location.",parent=self.root):
+            self.install_desktop()
+        else:
+            try:ROOT.mkdir(parents=True,exist_ok=True);(ROOT/"desktop-setup-offered").touch()
+            except OSError:pass
+    def install_desktop(self):
+        if self.busy or (self.updater and self.updater.busy):return
+        try:
+            target,link=install_desktop_app()
+            try:ROOT.mkdir(parents=True,exist_ok=True);(ROOT/"desktop-setup-offered").touch()
+            except OSError:pass
+            if Path(sys.executable).resolve()!=target:
+                messagebox.showinfo("Desktop setup complete","JAPZ Vision Pro is saved and the desktop icon is ready. Opening the installed application now.",parent=self.root)
+                subprocess.Popen([str(target)],cwd=str(target.parent),env=update_environment())
+                self.exit_for_update()
+            else:messagebox.showinfo("Desktop setup complete","Your JAPZ Vision Pro desktop shortcut is ready.",parent=self.root)
+        except Exception:messagebox.showerror("Desktop setup","Unable to create the desktop shortcut or copy the application. Check your Windows profile permissions.",parent=self.root)
     def render(self):
         for child in self.root.winfo_children():child.destroy()
         self.fields={};self.root.title("JAPZ Vision Pro | Secure sign in")
@@ -323,7 +379,9 @@ class Login:
         for label,target in ([("Forgot password?","forgot"),("Create account","register"),("Resend verification","resend")] if mode=="login" else [("Back to sign in","login")]):
             tk.Button(links,text=label,command=lambda target=target:self.switch(target),bg=PANEL,fg=GOLD,activebackground=PANEL,activeforeground=WHITE,relief="flat",cursor="hand2",font=("Segoe UI",9)).pack(side="left")
         tk.Label(form,text="Windows V"+VERSION,bg=PANEL,fg=MUTED,font=("Segoe UI",9)).pack(anchor="w")
-        tk.Button(form,text="Check for updates",command=lambda:self.updater.check(True) if self.updater else None,bg=PANEL,fg=GOLD,relief="flat").pack(anchor="w")
+        tools=tk.Frame(form,bg=PANEL);tools.pack(fill="x")
+        tk.Button(tools,text="Check for updates",command=lambda:self.updater.check(True) if self.updater else None,bg=PANEL,fg=GOLD,relief="flat").pack(side="left")
+        tk.Button(tools,text="Create desktop shortcut",command=self.install_desktop,bg=PANEL,fg=GOLD,relief="flat").pack(side="left",padx=8)
         self.root.bind("<Return>",lambda _:self.perform());self.fields["email"].focus_set()
     def switch(self,mode):
         if self.busy:return
@@ -697,7 +755,14 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.3")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.4")==version_tuple(VERSION)
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            target=Path(sys.executable).resolve();link=create_shortcut(target,folder)
+            assert link.is_file()
+            import win32com.client
+            shortcut=win32com.client.Dispatch("WScript.Shell").CreateShortcut(str(link))
+            assert os.path.normcase(shortcut.TargetPath)==os.path.normcase(str(target))
         app.close();assert login.dashboard is None and login.session is None
         login.close()
     else:
