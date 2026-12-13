@@ -12,22 +12,82 @@ from urllib.request import HTTPRedirectHandler, build_opener
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import cv2
-from PIL import Image, ImageTk
+from PIL import Image, ImageTk, ImageDraw, ImageFilter, ImageOps
 import win32crypt
 
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.5"
+VERSION="10.6"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
 def brand_label(parent,size,background):
     image=Image.open(Path(__file__).resolve().parent/"japz_brand.webp").convert("RGBA")
-    image.thumbnail((size,size),Image.Resampling.LANCZOS)
+    image=ImageOps.contain(image,(size,size),Image.Resampling.LANCZOS)
     photo=ImageTk.PhotoImage(image,master=parent)
     label=tk.Label(parent,image=photo,bg=background,borderwidth=0);label.image=photo
     return label
+class LoginHero(tk.Canvas):
+    """Responsive decorative security-room artwork; never displays fabricated live status."""
+    def __init__(self,parent):
+        super().__init__(parent,bg="#090909",highlightthickness=0)
+        self.source=Image.open(Path(__file__).resolve().parent/"japz_brand.webp").convert("RGBA")
+        self.pending=None;self.bind("<Configure>",self.resize)
+    def resize(self,event):
+        if self.pending is not None:self.after_cancel(self.pending)
+        self.pending=self.after(70,self.paint)
+    def paint(self):
+        self.pending=None
+        width=max(1,self.winfo_width());height=max(1,self.winfo_height())
+        if width<20 or height<20:return
+        self.delete("all")
+        # Render at a bounded resolution, then scale to the actual window.
+        W=min(1400,width);H=max(1,round(height*W/width))
+        art=Image.new("RGB",(W,H),"#090a0c")
+        d=ImageDraw.Draw(art)
+        # Gold-lit control room wall and decorative monitor silhouettes.
+        d.polygon([(0,0),(int(W*.44),0),(int(W*.31),int(H*.64)),(0,int(H*.73))],fill="#151b22")
+        for r in range(3):
+            for c in range(3):
+                x=int(W*(.015+c*.094));y=int(H*(.065+r*.105));ww=int(W*.086);hh=int(H*.085)
+                d.rounded_rectangle((x,y,x+ww,y+hh),radius=3,fill="#304554",outline="#68747c",width=1)
+                d.polygon([(x,y+hh),(x+ww//3,y+hh//3),(x+ww,y+hh),(x,y+hh)],fill="#1d2d38")
+                d.line((x+ww//2,y,x+ww//2,y+hh),fill="#405460",width=1)
+        d.polygon([(0,int(H*.72)),(W,int(H*.66)),(W,H),(0,H)],fill="#101010")
+        glow=Image.new("RGB",(W,H),"black");gd=ImageDraw.Draw(glow)
+        cx=int(W*.64);cy=int(H*.83);rx=int(W*.32);ry=max(9,int(H*.065))
+        gd.ellipse((cx-rx,cy-ry,cx+rx,cy+ry),outline="#ffb522",width=max(3,int(W*.012)))
+        gd.line((int(W*.41),0,int(W*.28),int(H*.76),int(W*.45),H),fill="#f2ad25",width=max(3,int(W*.008)))
+        glow=glow.filter(ImageFilter.GaussianBlur(max(6,W//45)))
+        from PIL import ImageChops
+        art=ImageChops.screen(art,glow);d=ImageDraw.Draw(art)
+        d.line((int(W*.41),0,int(W*.28),int(H*.76),int(W*.45),H),fill="#d9a63e",width=max(1,W//400))
+        d.ellipse((cx-rx,cy-ry,cx+rx,cy+ry),outline="#e8ac35",width=max(2,W//300))
+        d.ellipse((cx-rx+9,cy-ry+6,cx+rx-9,cy+ry-6),outline="#72521c",width=2)
+        # Use original supplied JAPZ artwork as the main centerpiece, including upscaling.
+        size=max(30,min(int(W*.65),int(H*.76)))
+        mark=ImageOps.contain(self.source,(size,size),Image.Resampling.LANCZOS)
+        # Screen blend retains the logo's gold glow without a black square over the stage.
+        layer=Image.new("RGB",(W,H),"black");layer.paste(mark.convert("RGB"),(cx-mark.width//2,int(H*.43)-mark.height//2))
+        art=ImageChops.screen(art,layer)
+        art=art.resize((width,height),Image.Resampling.LANCZOS)
+        self.photo=ImageTk.PhotoImage(art,master=self)
+        self.create_image(0,0,anchor="nw",image=self.photo)
+        fs=max(10,min(18,int(width/43)));sub=max(8,min(11,fs-3));left=18;cardw=max(112,int(width*.28));cardh=max(47,min(82,int(height*.105)))
+        y=int(height*.34)
+        for title,desc in [("LIVE VIEW","Real-time video"),("PLAYBACK","Review RTSP recordings"),("DEVICES","Manage camera library"),("MONITORING","Automatic reconnect")]:
+            self.create_rectangle(left,y,left+cardw,y+cardh,fill="#161515",outline="#98712b",width=1)
+            self.create_rectangle(left,y,left+3,y+cardh,fill="#eac260",outline="")
+            self.create_text(left+12,y+cardh*.35,text=title,anchor="w",fill="#f4cc69",font=("Segoe UI",fs,"bold"))
+            self.create_text(left+12,y+cardh*.72,text=desc,anchor="w",fill="#dedbd4",font=("Segoe UI",sub))
+            y+=cardh+8
+        self.create_text(width*.65,height*.94,text="PROFESSIONAL VIDEO MONITORING",fill="#f0c45f",font=("Segoe UI",max(9,min(13,fs)),"bold"))
+    def destroy(self):
+        if self.pending is not None:
+            try:self.after_cancel(self.pending)
+            except tk.TclError:pass
+        super().destroy()
 def keep_awake(enabled):
     try:return bool(ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if enabled else 0x80000000))
     except Exception:return False
@@ -316,7 +376,7 @@ def auth_error(error):
 class Login:
     def __init__(self,root,smoke=False):
         self.root=root;self.smoke=smoke;self.busy=False;self.events=queue.Queue();self.session=None;self.dashboard=None;self.mode="login";self.email=""
-        root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("1280x780");root.minsize(960,690)
+        root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("1280x780");root.minsize(960,740)
         root.protocol("WM_DELETE_WINDOW",self.close)
         self.render();self.poll_id=root.after(100,self.poll);self.updater=None if smoke else StartupUpdater(self)
         if not smoke and getattr(sys,"frozen",False) and Path(sys.executable).resolve()!=installed_exe().resolve() and not (ROOT/"desktop-setup-offered").exists():root.after(250,self.offer_desktop_setup)
@@ -343,35 +403,29 @@ class Login:
         for child in self.root.winfo_children():child.destroy()
         self.fields={};self.root.title("JAPZ Vision Pro | Secure sign in")
         style=ttk.Style(self.root);style.theme_use("clam")
-        style.configure("Auth.TButton",background=GOLD,foreground=BG,borderwidth=0,padding=12,font=("Segoe UI",11,"bold"))
+        style.configure("Auth.TButton",background=GOLD,foreground=BG,borderwidth=0,padding=15,font=("Segoe UI",15,"bold"))
         style.map("Auth.TButton",background=[("active","#f8dc95"),("disabled","#70664e")])
         mast=tk.Frame(self.root,bg="#151515",highlightbackground="#5c4721",highlightthickness=1);mast.pack(fill="x",padx=16,pady=(12,0))
         brand_label(mast,40,"#151515").pack(side="left",padx=10,pady=6)
         tk.Label(mast,text="JAPZ Vision Pro",bg="#151515",fg=WHITE,font=("Segoe UI",15,"bold")).pack(side="left")
         tk.Label(mast,text="PROFESSIONAL VIDEO MONITORING",bg="#151515",fg=GOLD,font=("Segoe UI",10)).pack(side="right",padx=14)
         outer=tk.Frame(self.root,bg=BG);outer.pack(fill="both",expand=True,padx=16,pady=(8,16))
-        outer.columnconfigure(0,weight=3,minsize=420);outer.columnconfigure(1,weight=2,minsize=390);outer.rowconfigure(0,weight=1)
-        hero=tk.Frame(outer,bg="#090909",highlightbackground="#53411d",highlightthickness=1);hero.grid(row=0,column=0,sticky="nsew",padx=(0,10))
-        features=tk.Frame(hero,bg="#090909");features.pack(side="left",fill="y",padx=(16,6),pady=24)
-        for title,description in [("Live View","Real-time camera feeds"),("Playback","Recorder RTSP playback"),("Devices","Manage your cameras"),("24/7 Monitoring","Automatic reconnect")]:
-            item=tk.Frame(features,bg="#151515",highlightbackground="#655126",highlightthickness=1);item.pack(fill="x",pady=9)
-            tk.Label(item,text=title,bg="#151515",fg=GOLD,font=("Segoe UI",12,"bold")).pack(anchor="w",padx=10,pady=(10,2))
-            tk.Label(item,text=description,bg="#151515",fg=MUTED,font=("Segoe UI",9),wraplength=135,justify="left").pack(anchor="w",padx=10,pady=(0,10))
-        centerpiece=tk.Frame(hero,bg="#090909");centerpiece.pack(side="left",fill="both",expand=True,padx=6)
-        logo=brand_label(centerpiece,340,"#090909");logo.pack(expand=True)
-        tk.Label(centerpiece,text="SECURE VIDEO MONITORING",bg="#090909",fg=GOLD,font=("Segoe UI",10,"bold")).pack(pady=(0,20))
-        card=tk.Frame(outer,bg=PANEL,highlightbackground="#9a7532",highlightthickness=1);card.grid(row=0,column=1,sticky="nsew")
-        form=tk.Frame(card,bg=PANEL);form.pack(fill="both",expand=True,padx=25,pady=16)
+        outer.columnconfigure(0,weight=1,minsize=460);outer.columnconfigure(1,weight=0,minsize=440);outer.rowconfigure(0,weight=1)
+        hero=LoginHero(outer);hero.grid(row=0,column=0,sticky="nsew",padx=(0,12));self.hero=hero
+        rail=tk.Frame(outer,bg=BG,width=440);rail.grid(row=0,column=1,sticky="nsew");rail.grid_propagate(False)
+        rail.columnconfigure(0,weight=1);rail.rowconfigure(0,weight=1);rail.rowconfigure(2,weight=1)
+        card=tk.Frame(rail,bg=PANEL,highlightbackground="#c09744",highlightthickness=1);card.grid(row=1,column=0,sticky="ew",padx=4)
+        form=tk.Frame(card,bg=PANEL);form.pack(fill="both",expand=True,padx=24,pady=18);self.login_card=card
         mode=self.mode
         heading={"login":"Welcome back","forgot":"Reset password","reset":"Verify security code","register":"Create account","resend":"Verify email"}[mode]
-        tk.Label(form,text="JAPZ Vision Pro",bg=PANEL,fg=GOLD,font=("Segoe UI",23,"bold")).pack(anchor="w",pady=(2,4))
+        tk.Label(form,text="JAPZ Vision Pro",bg=PANEL,fg=GOLD,font=("Segoe UI",25,"bold")).pack(anchor="w",pady=(2,6))
         tk.Label(form,text=heading,bg=PANEL,fg=WHITE,font=("Segoe UI",20,"bold")).pack(anchor="w")
         tk.Label(form,text="Use your JAPZ customer account",bg=PANEL,fg=MUTED,font=("Segoe UI",11)).pack(anchor="w",pady=(2,12))
         def field(key,label,value="",secret=False):
             tk.Label(form,text=label,bg=PANEL,fg=GOLD,font=("Segoe UI",10)).pack(anchor="w",pady=(6,2))
             row=tk.Frame(form,bg=BG,highlightbackground="#77684d",highlightthickness=1);row.pack(fill="x")
-            e=tk.Entry(row,bg=BG,fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",12),show="*" if secret else "")
-            e.pack(side="left",fill="x",expand=True,ipady=7,padx=8);e.insert(0,value);self.fields[key]=e
+            e=tk.Entry(row,bg=BG,fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",14),show="*" if secret else "")
+            e.pack(side="left",fill="x",expand=True,ipady=10,padx=12);e.insert(0,value);self.fields[key]=e
             if secret:
                 def toggle():
                     visible=not bool(e.cget("show"));e.configure(show="*" if visible else "");btn.configure(text="Show" if visible else "Hide")
@@ -386,7 +440,7 @@ class Login:
         links=tk.Frame(form,bg=PANEL);links.pack(fill="x",pady=8)
         for label,target in ([("Forgot password?","forgot"),("Create account","register"),("Resend verification","resend")] if mode=="login" else [("Back to sign in","login")]):
             tk.Button(links,text=label,command=lambda target=target:self.switch(target),bg=PANEL,fg=GOLD,activebackground=PANEL,activeforeground=WHITE,relief="flat",cursor="hand2",font=("Segoe UI",9)).pack(side="left")
-        tk.Label(form,text="Same customer account on mobile and Windows",bg="#24211a",fg=WHITE,font=("Segoe UI",10),wraplength=320,padx=10,pady=10).pack(fill="x",pady=4)
+        tk.Label(form,text="Same customer account on mobile and Windows",bg="#24211a",fg=WHITE,font=("Segoe UI",11),wraplength=320,padx=10,pady=12).pack(fill="x",pady=6)
         tk.Label(form,text="Windows V"+VERSION,bg=PANEL,fg=MUTED,font=("Segoe UI",9)).pack(anchor="w")
         tools=tk.Frame(form,bg=PANEL);tools.pack(fill="x")
         tk.Button(tools,text="Check for updates",command=lambda:self.updater.check(True) if self.updater else None,bg=PANEL,fg=GOLD,relief="flat").pack(side="left")
@@ -753,6 +807,9 @@ if __name__=="__main__":
     root=tk.Tk()
     if "--smoke-test" in sys.argv:
         login=Login(root,smoke=True);root.update_idletasks();assert login.dashboard is None
+        login.hero.paint();assert login.hero.photo.width()>400
+        assert 350<=login.login_card.winfo_width()<=460
+        root.geometry("1600x900");root.update_idletasks();login.hero.paint();assert login.login_card.winfo_width()<=460
         login.switch("forgot");login.switch("login")
         try:Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"admin","enabled":1}});raise AssertionError("Admin accepted")
         except ValueError:pass
@@ -764,7 +821,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.5")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.6")==version_tuple(VERSION)
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             target=Path(sys.executable).resolve();link=create_shortcut(target,folder)
