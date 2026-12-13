@@ -18,7 +18,7 @@ import win32crypt
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.6"
+VERSION="10.7"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -112,10 +112,17 @@ def version_tuple(tag):
     if not re.fullmatch(r"(?:windows-)?v?[0-9]{1,6}(\.[0-9]{1,6}){0,2}",tag):return None
     parts=[int(x) for x in tag.removeprefix("windows-").lstrip("v").split(".")]
     return tuple(parts+[0]*(3-len(parts)))
+def update_log(message):
+    try:
+        ROOT.mkdir(parents=True,exist_ok=True)
+        log=ROOT/"update.log"
+        if log.exists() and log.stat().st_size>524288:log.unlink()
+        with log.open("a",encoding="utf-8") as f:f.write(time.strftime("%Y-%m-%d %H:%M:%S")+" V"+VERSION+" "+str(message)[:500]+"\n")
+    except OSError:pass
 def check_release():
     endpoint="https://api.github.com/repos/"+REPO+"/releases?per_page=100"
-    req=urllib.request.Request(endpoint,headers={"User-Agent":"JAPZ-Vision-Pro","Accept":"application/vnd.github+json"})
-    with urllib.request.urlopen(req,timeout=8) as response:
+    req=urllib.request.Request(endpoint,headers={"User-Agent":"JAPZ-Vision-Pro-Windows/"+VERSION,"Accept":"application/vnd.github+json","Cache-Control":"no-cache"})
+    with urllib.request.urlopen(req,timeout=20) as response:
         if response.geturl()!=endpoint:raise ValueError("Unexpected URL")
         raw=response.read(4194305)
     if len(raw)>4194304:raise ValueError("Response too large")
@@ -125,8 +132,9 @@ def check_release():
         if v is None or data.get("draft") or data.get("prerelease"):continue
         expected="https://github.com/"+REPO+"/releases/download/"+tag+"/"+UPDATE_ASSET
         if any(a.get("name")==UPDATE_ASSET and a.get("browser_download_url")==expected for a in data.get("assets",[])):candidates.append((v,tag,expected))
-    if not candidates:return ("missing","","")
+    if not candidates:update_log("No Windows release with compatible asset found");return ("missing","","")
     v,tag,url=max(candidates)
+    update_log("Latest Windows release: "+tag)
     return ("update",tag,url) if v>version_tuple(VERSION) else ("current",tag,"")
 def read_update_asset(url,limit,output=None):
     req=urllib.request.Request(url,headers={"User-Agent":"JAPZ-Vision-Pro"})
@@ -169,6 +177,12 @@ def file_digest(path):
     return h.hexdigest()
 def update_environment():
     env=os.environ.copy();env["PYINSTALLER_RESET_ENVIRONMENT"]="1";return env
+def launch_executable(args,cwd):
+    # PyInstaller alters the DLL search path of the process; reset it for a new independent executable.
+    if os.name=="nt":ctypes.windll.kernel32.SetDllDirectoryW(None)
+    try:return subprocess.Popen(args,cwd=str(cwd),env=update_environment(),close_fds=True)
+    finally:
+        if os.name=="nt" and getattr(sys,"frozen",False):ctypes.windll.kernel32.SetDllDirectoryW(str(sys._MEIPASS))
 def installed_exe():
     return ROOT/"Application"/UPDATE_ASSET
 def create_shortcut(target,folder=None):
@@ -192,6 +206,21 @@ def create_shortcut(target,folder=None):
 def install_desktop_app():
     if not getattr(sys,"frozen",False):raise RuntimeError("Use the Windows EXE")
     source=Path(sys.executable).resolve();target=installed_exe().resolve()
+    if source!=target and target.exists() and file_digest(source)!=file_digest(target):
+        # A freshly downloaded EXE may be newer than the existing installed copy. Use a verified staged copy;
+        # never silently overwrite an installed binary from an unverified local file.
+        status,tag,url=check_release()
+        expected_url="https://github.com/"+REPO+"/releases/download/"+tag+"/"+UPDATE_ASSET
+        if tag and version_tuple(tag)==version_tuple(VERSION):
+            sums=read_update_asset(expected_url.rsplit("/",1)[0]+"/SHA256SUMS.txt",65536).decode("ascii")
+            digest=file_digest(source)
+            if any(line.split()==[digest,UPDATE_ASSET] for line in sums.splitlines()):
+                staged=target.parent/(".japz-update-"+uuid.uuid4().hex+".exe")
+                shutil.copyfile(source,staged)
+                if file_digest(staged)!=digest:staged.unlink();raise ValueError("Install copy verification failed")
+                launch_executable([str(staged),"--apply-update",str(target),digest],target.parent)
+                return target,None
+        # Keep existing install; its own updater will check the release channel.
     if source!=target and not target.exists():
         target.parent.mkdir(parents=True,exist_ok=True)
         pending=target.with_name(".japz-install-"+uuid.uuid4().hex+".tmp")
@@ -205,7 +234,7 @@ def install_desktop_app():
             if pending.exists():pending.unlink()
     link=create_shortcut(target)
     return target,link
-def apply_update(target_name,expected):
+def apply_update(target_name,expected,restart=True):
     # Only replace a portable EXE in the same folder as this verified staged updater.
     source=Path(sys.executable).resolve();target=Path(target_name).resolve()
     if not re.fullmatch(r"\.japz-update-[a-f0-9]{32}\.exe",source.name) or source.parent!=target.parent or target==source or target.suffix.lower()!=".exe" or not target.is_file() or not re.fullmatch(r"[a-f0-9]{64}",expected) or file_digest(source)!=expected:
@@ -214,35 +243,42 @@ def apply_update(target_name,expected):
     try:
         shutil.copyfile(source,pending)
         if file_digest(pending)!=expected:raise ValueError("Update verification failed")
-        deadline=time.monotonic()+60
+        deadline=time.monotonic()+120
         while True:
             try:os.replace(pending,target);break
             except PermissionError:
                 if time.monotonic()>=deadline:raise
                 time.sleep(.5)
-        subprocess.Popen([str(target)],cwd=str(target.parent),env=update_environment())
+        update_log("Verified replacement complete: "+str(target))
+        if restart:launch_executable([str(target)],target.parent)
     finally:
         if pending.exists():pending.unlink()
 def stage_update(tag,url):
     if not getattr(sys,"frozen",False):raise RuntimeError("Run the packaged Windows executable")
     target=Path(sys.executable).resolve()
+    # When desktop setup has been selected, update the canonical installation rather than a downloaded copy.
+    canonical=installed_exe().resolve()
+    if canonical.is_file():target=canonical
     staged=target.parent/(".japz-update-"+uuid.uuid4().hex+".exe")
+    update_log("Downloading "+tag+" to update "+str(target))
     download_update(tag,url,staged)
+    update_log("Download SHA-256 verified")
     return str(staged),str(target),file_digest(staged)
 class StartupUpdater:
     def __init__(self,login):
         self.login=login;self.root=login.root;self.events=queue.Queue();self.busy=False;self.deferred=set();self.closed=False
-        self.poll_id=self.root.after(150,self.poll);self.start_id=self.root.after(600,self.check);self.period_id=self.root.after(3600000,self.periodic)
+        self.poll_id=self.root.after(150,self.poll);self.start_id=self.root.after(1500,self.check);self.period_id=self.root.after(300000,self.periodic)
+        update_log("Started "+str(sys.executable))
     def periodic(self):
         if self.closed:return
         self.check()
-        self.period_id=self.root.after(3600000,self.periodic)
+        self.period_id=self.root.after(300000,self.periodic)
     def check(self,manual=False):
         if self.closed or self.busy:return
         self.busy=True
         def run():
             try:self.events.put(("check",manual,check_release()))
-            except Exception:self.events.put(("check",manual,("error","","")))
+            except Exception as e:update_log("Release check failed: "+type(e).__name__+" "+str(e));self.events.put(("check",manual,("error","","")))
         threading.Thread(target=run,daemon=True).start()
     def parent(self):
         return self.login.dashboard.root if self.login.dashboard else self.root
@@ -258,10 +294,11 @@ class StartupUpdater:
             elif kind=="ready":
                 staged,target,digest=result
                 try:
-                    subprocess.Popen([staged,"--apply-update",target,digest],cwd=str(Path(target).parent),env=update_environment())
+                    launch_executable([staged,"--apply-update",target,digest],Path(target).parent)
+                    update_log("Started independent update process")
                     self.login.exit_for_update();return
-                except Exception:messagebox.showerror("Update","Unable to start the verified updater. Download the EXE from the official release page.",parent=self.parent())
-            else:messagebox.showerror("Update failed","Could not download or verify the update, or this folder is not writable. Download the EXE manually from the official release page.",parent=self.parent())
+                except Exception as e:update_log("Updater launch failed: "+str(e));messagebox.showerror("Update","Unable to start verified updater. See update.log in your JAPZ data folder.",parent=self.parent())
+            else:messagebox.showerror("Update failed","Could not download or verify the update. Details: "+str(ROOT/"update.log"),parent=self.parent())
         except queue.Empty:pass
         if not self.closed:self.poll_id=self.root.after(150,self.poll)
     def offer(self,tag,url):
@@ -275,7 +312,7 @@ class StartupUpdater:
         self.progress.protocol("WM_DELETE_WINDOW",lambda:None)
         def worker():
             try:self.events.put(("ready",True,stage_update(tag,url)))
-            except Exception:self.events.put(("failure",True,None))
+            except Exception as e:update_log("Download failed: "+type(e).__name__+" "+str(e));self.events.put(("failure",True,None))
         threading.Thread(target=worker,daemon=True).start()
     def stop(self):
         self.closed=True
@@ -391,11 +428,13 @@ class Login:
         if self.busy or (self.updater and self.updater.busy):return
         try:
             target,link=install_desktop_app()
+            if link is None:
+                self.exit_for_update();return
             try:ROOT.mkdir(parents=True,exist_ok=True);(ROOT/"desktop-setup-offered").touch()
             except OSError:pass
             if Path(sys.executable).resolve()!=target:
                 messagebox.showinfo("Desktop setup complete","JAPZ Vision Pro is saved and the desktop icon is ready. Opening the installed application now.",parent=self.root)
-                subprocess.Popen([str(target)],cwd=str(target.parent),env=update_environment())
+                launch_executable([str(target)],target.parent)
                 self.exit_for_update()
             else:messagebox.showinfo("Desktop setup complete","Your JAPZ Vision Pro desktop shortcut is ready.",parent=self.root)
         except Exception:messagebox.showerror("Desktop setup","Unable to create the desktop shortcut or copy the application. Check your Windows profile permissions.",parent=self.root)
@@ -801,8 +840,9 @@ class App:
 if __name__=="__main__":
     if len(sys.argv)==4 and sys.argv[1]=="--apply-update":
         try:apply_update(sys.argv[2],sys.argv[3])
-        except Exception:
-            root=tk.Tk();root.withdraw();messagebox.showerror("JAPZ update","Automatic replacement failed. The original EXE remains usable unless replacement already completed. Download the latest EXE manually from the official release page.");root.destroy()
+        except Exception as e:
+            update_log("Replacement failed: "+type(e).__name__+" "+str(e))
+            root=tk.Tk();root.withdraw();messagebox.showerror("JAPZ update","Automatic replacement failed. Details: "+str(ROOT/"update.log"));root.destroy();sys.exit(1)
         sys.exit(0)
     root=tk.Tk()
     if "--smoke-test" in sys.argv:
@@ -821,7 +861,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.6")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.7")==version_tuple(VERSION)
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             target=Path(sys.executable).resolve();link=create_shortcut(target,folder)
@@ -829,6 +869,13 @@ if __name__=="__main__":
             import win32com.client
             shortcut=win32com.client.Dispatch("WScript.Shell").CreateShortcut(str(link))
             assert os.path.normcase(shortcut.TargetPath)==os.path.normcase(str(target))
+            # Exercise the real replacement function against harmless local fixtures.
+            fixture=Path(folder)/(".japz-update-"+uuid.uuid4().hex+".exe");fixture.write_bytes(b"verified new executable fixture")
+            old=Path(folder)/"test.exe";old.write_bytes(b"old executable fixture")
+            saved=sys.executable
+            try:
+                sys.executable=str(fixture);apply_update(str(old),file_digest(fixture),restart=False);assert old.read_bytes()==fixture.read_bytes()
+            finally:sys.executable=saved
         app.close();assert login.dashboard is None and login.session is None
         login.close()
     else:
