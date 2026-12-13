@@ -28,16 +28,17 @@ public final class CentralActivity extends Activity {
   autoFingerprint=!recovery&&!signedOut&&!resetNotice&&BiometricAccess.enabled(this);
   render(recovery?requested:autoFingerprint?"fingerprint":"login",address==null?"":address);
   if(resetNotice)status.setText("Request a six-digit security code to reset your password.");else if(signedOut)status.setText("You signed out securely.");else if(getIntent().getBooleanExtra("signed_out_pages",false))status.setText("Workspace closed. Fingerprint unlock remains enabled.");else if(getIntent().getBooleanExtra("locked",false))status.setText("Workspace locked. Authenticate to continue.");
-  if(!autoFingerprint)UpdateChecker.check(this,false);else if(getIntent().getBooleanExtra("signed_out_pages",false)){autoFingerprint=false;}else if(getIntent().getBooleanExtra("retry_only",false)){autoFingerprint=false;status.setText("Connection unavailable. Tap fingerprint to try again.");}
+  if(autoFingerprint&&getIntent().getBooleanExtra("signed_out_pages",false)){autoFingerprint=false;}else if(getIntent().getBooleanExtra("retry_only",false)){autoFingerprint=false;status.setText("Connection unavailable. Tap fingerprint to try again.");}
  }
  @Override protected void onStop(){super.onStop();if("fingerprint".equals(mode)&&BiometricAccess.enabled(this)&&!busy){autoFingerprint=true;autoAttempted=false;}}
- @Override protected void onPostResume(){super.onPostResume();requestAutomaticFingerprint();}
+ @Override protected void onPostResume(){super.onPostResume();requestAutomaticFingerprint();if(!autoFingerprint&&!"fingerprint".equals(mode))UpdateChecker.resume(this);}
+ @Override protected void onPause(){UpdateChecker.pause(this);super.onPause();}
  @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)requestAutomaticFingerprint();}
  private void requestAutomaticFingerprint(){
   if(!autoFingerprint||autoAttempted||busy||!"fingerprint".equals(mode)||isFinishing()||isDestroyed())return;
   getWindow().getDecorView().post(()->{if(!autoFingerprint||autoAttempted||busy||!"fingerprint".equals(mode)||isFinishing()||isDestroyed())return;autoAttempted=true;unlockBiometric();});
  }
- void switchMode(String next){autoFingerprint=false;String address=email==null?lastAddress:email.getText().toString();render(next,address);}
+ void switchMode(String next){autoFingerprint=false;String address=email==null?lastAddress:email.getText().toString();render(next,address);if(!"fingerprint".equals(next))UpdateChecker.resume(this);}
  void render(String next,String address){
   mode=next;lastAddress=address;email=null;name=null;password=null;confirm=null;otp=null;enableFingerprint=null;
   ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff090909,0xff17130d,0xff090909}));
