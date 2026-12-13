@@ -31,7 +31,7 @@ jobs:
           "$hash  JAPZ-Vision-Pro-Windows.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-Windows-10.0
+          name: JAPZ-Vision-Pro-Windows-10.1
           path: |
             dist/JAPZ-Vision-Pro-Windows.exe
             dist/SHA256SUMS.txt
@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-Windows-10.0
+          name: JAPZ-Vision-Pro-Windows-10.1
           path: release
       - name: Publish separate Windows release
         env:
@@ -52,4 +52,4 @@ jobs:
         run: |
           cd release
           sha256sum -c SHA256SUMS.txt
-          gh release create windows-v10.0 JAPZ-Vision-Pro-Windows.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro Windows 10.0" --latest=false --notes "Portable Windows-only executable. Redesigned monitoring interface, encrypted local device library, 1/4/9/16 channels, playback and snapshots. Unsigned EXE; physical camera and Windows user acceptance testing remain pending. Android releases unchanged."
+          gh release create windows-v10.1 JAPZ-Vision-Pro-Windows.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro Windows 10.1" --latest=false --notes "Portable Windows-only executable. Mandatory JAPZ customer account login, OTP password recovery, account-scoped encrypted camera library, 1/4/9/16 channels, playback and snapshots. Online backend required. Unsigned EXE; physical camera and Windows user acceptance testing remain pending. Android releases unchanged."

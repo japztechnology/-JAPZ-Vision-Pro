@@ -6,6 +6,8 @@ os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
 import json, threading, time, queue, uuid, re, urllib.request, webbrowser, hashlib
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, build_opener
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import cv2
@@ -15,7 +17,7 @@ import win32crypt
 BG="#10151c"; PANEL="#1a222e"; GOLD="#e8c36a"; WHITE="#f5f5f5"; MUTED="#9ba9bc"; LINE="#344153"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.0"
+VERSION="10.1"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 def version_tuple(tag):
@@ -72,13 +74,16 @@ def download_update(tag,url,destination):
         return str(target)
     finally:
         if temp.exists():temp.unlink()
-def load():
-    if not STORE.exists(): return []
-    return json.loads(win32crypt.CryptUnprotectData(STORE.read_bytes(),None,None,None,0)[1].decode("utf-8"))
-def save(devices):
-    ROOT.mkdir(parents=True,exist_ok=True)
+def load(store=STORE):
+    if not store.exists(): return []
+    return json.loads(win32crypt.CryptUnprotectData(store.read_bytes(),None,None,None,0)[1].decode("utf-8"))
+def save(devices,store=STORE):
+    store.parent.mkdir(parents=True,exist_ok=True)
     data=win32crypt.CryptProtectData(json.dumps(devices).encode("utf-8"),"JAPZ Vision Pro",None,None,None,0)
-    tmp=STORE.with_suffix(".tmp"); tmp.write_bytes(data); os.replace(tmp,STORE)
+    tmp=store.with_name(store.name+"."+uuid.uuid4().hex+".tmp")
+    try:tmp.write_bytes(data);os.replace(tmp,store)
+    finally:
+        if tmp.exists():tmp.unlink()
 def valid_rtsp(url):
     try:
         u=urlsplit(url); return u.scheme=="rtsp" and bool(u.hostname) and not u.fragment and not any(c.isspace() for c in url) and (u.port is None or 1<=u.port<=65535)
@@ -110,12 +115,148 @@ class Stream:
             finally:
                 if cap is not None: cap.release()
             self.stop.wait(3)
-class App:
+SERVER="https://japz-vision-pro.japztechnology.workers.dev"
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+def api(action,payload=None,token=None):
+    if action not in ("login","me","logout","reset-otp-request","reset-otp-confirm","register","verify-request"):raise ValueError("Invalid action")
+    url=SERVER+"/api.php?action="+action
+    headers={"Content-Type":"application/json","Accept":"application/json","User-Agent":"JAPZ-Vision-Pro-Windows/"+VERSION}
+    if token:headers["Authorization"]="Bearer "+token
+    req=urllib.request.Request(url,data=json.dumps(payload or {}).encode("utf-8"),headers=headers,method="POST")
+    with build_opener(NoRedirect()).open(req,timeout=15) as response:
+        if response.geturl()!=url:raise ValueError("Unexpected server response")
+        raw=response.read(262145)
+    if len(raw)>262144:raise ValueError("Response too large")
+    data=json.loads(raw)
+    if not isinstance(data,dict):raise ValueError("Invalid response")
+    return data
+def active_user(user):
+    return isinstance(user,dict) and user.get("role")=="customer" and user.get("enabled") in (1,True) and type(user.get("id")) is int and user["id"]>0 and isinstance(user.get("email"),str) and bool(user["email"])
+class Session:
+    def __init__(self,response):
+        self.token=response.get("token","");self.user=response.get("user")
+        if not isinstance(self.token,str) or not re.fullmatch(r"[a-f0-9]{64}",self.token) or not active_user(self.user):raise ValueError("Invalid customer session")
+        self.email=self.user["email"];self.id=self.user["id"];self.name=self.user.get("name") or self.email
+        scope=hashlib.sha256((SERVER+"\n"+str(self.id)+"\n"+self.email).encode()).hexdigest()
+        self.store=ROOT/"accounts"/scope/"devices.dpapi"
+    def check(self):
+        user=api("me",token=self.token).get("user")
+        if not active_user(user) or user["id"]!=self.id or user["email"]!=self.email:raise ValueError("Invalid session")
+    def revoke(self):
+        try:api("logout",token=self.token)
+        except Exception:pass
+def auth_error(error):
+    if isinstance(error,HTTPError):
+        if error.code in (401,403):return "Sign-in denied. Check your credentials and account status."
+        if error.code==429:return "Too many requests. Please try again later."
+        if error.code==503:return "Account or email service unavailable. Contact JAPZ support."
+    return "Secure connection failed or request rejected. Check your details and internet."
+class Login:
     def __init__(self,root,smoke=False):
-        self.root=root;root.title("JAPZ Vision Pro | Windows "+VERSION);root.geometry("1360x820");root.minsize(1040,640);root.configure(bg=BG)
+        self.root=root;self.smoke=smoke;self.busy=False;self.events=queue.Queue();self.session=None;self.dashboard=None;self.mode="login";self.email=""
+        root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("960x660");root.minsize(760,600)
+        root.protocol("WM_DELETE_WINDOW",self.close)
+        self.render();self.poll_id=root.after(100,self.poll)
+    def render(self):
+        for child in self.root.winfo_children():child.destroy()
+        self.fields={};self.root.title("JAPZ Vision Pro | Secure sign in")
+        style=ttk.Style(self.root);style.theme_use("clam")
+        style.configure("Auth.TButton",background=GOLD,foreground=BG,borderwidth=0,padding=12,font=("Segoe UI",11,"bold"))
+        style.map("Auth.TButton",background=[("active","#f8dc95"),("disabled","#70664e")])
+        outer=tk.Frame(self.root,bg=BG);outer.pack(fill="both",expand=True,padx=24,pady=24)
+        brand=tk.Frame(outer,bg="#222519",width=320);brand.pack(side="left",fill="y");brand.pack_propagate(False)
+        tk.Label(brand,text="J",bg=GOLD,fg=BG,font=("Segoe UI",32,"bold"),width=2).pack(anchor="w",padx=28,pady=(36,18))
+        tk.Label(brand,text="JAPZ VISION PRO",fg=GOLD,bg="#222519",font=("Segoe UI",17,"bold")).pack(anchor="w",padx=28)
+        tk.Label(brand,text="Your cameras.\nOne secure workspace.",fg=WHITE,bg="#222519",font=("Segoe UI",23,"bold"),justify="left",wraplength=270).pack(anchor="w",padx=28,pady=24)
+        tk.Label(brand,text="WINDOWS  /  CUSTOMER ACCESS\nSame account as the mobile app",fg=MUTED,bg="#222519",justify="left",font=("Segoe UI",11),wraplength=260).pack(anchor="w",padx=28,pady=10)
+        card=tk.Frame(outer,bg=PANEL);card.pack(side="left",fill="both",expand=True)
+        form=tk.Frame(card,bg=PANEL);form.pack(fill="both",expand=True,padx=32,pady=20)
+        mode=self.mode
+        heading={"login":"Welcome back","forgot":"Reset password","reset":"Verify security code","register":"Create account","resend":"Verify email"}[mode]
+        tk.Label(form,text=heading,bg=PANEL,fg=WHITE,font=("Segoe UI",24,"bold")).pack(anchor="w")
+        tk.Label(form,text="Use your JAPZ customer account",bg=PANEL,fg=MUTED,font=("Segoe UI",11)).pack(anchor="w",pady=(2,12))
+        def field(key,label,value="",secret=False):
+            tk.Label(form,text=label,bg=PANEL,fg=GOLD,font=("Segoe UI",10)).pack(anchor="w",pady=(6,2))
+            row=tk.Frame(form,bg=BG);row.pack(fill="x")
+            e=tk.Entry(row,bg=BG,fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",12),show="*" if secret else "")
+            e.pack(side="left",fill="x",expand=True,ipady=7,padx=8);e.insert(0,value);self.fields[key]=e
+            if secret:
+                def toggle():
+                    visible=not bool(e.cget("show"));e.configure(show="*" if visible else "");btn.configure(text="Show" if visible else "Hide")
+                btn=tk.Button(row,text="Show",command=toggle,bg=BG,fg=GOLD,relief="flat");btn.pack(side="right",padx=5)
+        if mode=="register":field("name","Full name")
+        field("email","Username (email address)",self.email)
+        if mode=="reset":field("code","Six-digit security code")
+        if mode in ("login","register","reset"):field("password","New password" if mode=="reset" else "Password",secret=True)
+        if mode in ("register","reset"):field("password_confirm","Confirm password",secret=True)
+        self.status=tk.Label(form,text="",fg=GOLD,bg=PANEL,wraplength=400,justify="left");self.status.pack(fill="x",pady=(8,3))
+        self.submit=ttk.Button(form,text={"login":"Sign in","forgot":"Send OTP","reset":"Verify and reset","register":"Create account","resend":"Send verification email"}[mode],style="Auth.TButton",command=self.perform);self.submit.pack(fill="x")
+        links=tk.Frame(form,bg=PANEL);links.pack(fill="x",pady=8)
+        for label,target in ([("Forgot password?","forgot"),("Create account","register"),("Resend verification","resend")] if mode=="login" else [("Back to sign in","login")]):
+            tk.Button(links,text=label,command=lambda target=target:self.switch(target),bg=PANEL,fg=GOLD,activebackground=PANEL,activeforeground=WHITE,relief="flat",cursor="hand2",font=("Segoe UI",9)).pack(side="left")
+        self.root.bind("<Return>",lambda _:self.perform());self.fields["email"].focus_set()
+    def switch(self,mode):
+        if self.busy:return
+        self.email=self.fields["email"].get().strip();self.mode=mode;self.render()
+    def perform(self):
+        if self.busy or self.dashboard is not None:return
+        data={k:e.get().strip() if k not in ("password","password_confirm") else e.get() for k,e in self.fields.items()}
+        self.email=data["email"]
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",self.email) or len(self.email)>254:self.status.config(text="Enter a valid email address.");return
+        mode=self.mode;pw=data.get("password","")
+        if mode=="login" and not pw:self.status.config(text="Enter your password.");return
+        if mode in ("register","reset") and (not 12<=len(pw)<=128 or pw!=data.get("password_confirm")):self.status.config(text="Enter matching passwords of 12–128 characters.");return
+        if mode=="reset" and not re.fullmatch(r"[0-9]{6}",data.get("code","")):self.status.config(text="Enter the six-digit code.");return
+        if mode=="register" and not data.get("name"):self.status.config(text="Enter your name.");return
+        self.busy=True;self.submit.config(state="disabled");self.status.config(text="Connecting securely…")
+        for key in ("password","password_confirm","code"):
+            if key in self.fields:self.fields[key].delete(0,"end")
+        def worker():
+            try:
+                action={"login":"login","forgot":"reset-otp-request","reset":"reset-otp-confirm","register":"register","resend":"verify-request"}[mode]
+                if mode=="login":data.update(platform="windows",version=VERSION)
+                result=api(action,data)
+                if mode=="login":
+                    session=Session(result);session.check();result=session
+                self.events.put((mode,result,None))
+            except Exception as e:self.events.put((mode,None,auth_error(e)))
+        threading.Thread(target=worker,daemon=True).start()
+    def poll(self):
+        try:
+            mode,result,error=self.events.get_nowait();self.busy=False
+            if error:self.submit.configure(state="normal");self.status.configure(text=error)
+            elif mode=="login":self.open_dashboard(result)
+            else:
+                self.mode="reset" if mode=="forgot" else "login";self.render()
+                self.status.configure(text=str(result.get("message","Request accepted. Check your email."))[:300])
+        except queue.Empty:pass
+        self.poll_id=self.root.after(100,self.poll)
+    def open_dashboard(self,session):
+        self.session=session;self.root.withdraw();self.root.unbind("<Return>")
+        win=tk.Toplevel(self.root)
+        self.dashboard=App(win,smoke=self.smoke,session=session,on_logout=self.return_to_login)
+    def return_to_login(self,reason=""):
+        session=self.session;self.session=None;self.dashboard=None
+        if session and not self.smoke:threading.Thread(target=session.revoke,daemon=True).start()
+        self.mode="login";self.busy=False;self.render();self.root.deiconify()
+        self.status.config(text=reason or "Signed out. Sign in to reopen your workspace.")
+    def close(self):
+        if self.dashboard:self.dashboard.close();return
+        try:self.root.after_cancel(self.poll_id)
+        except tk.TclError:pass
+        self.root.destroy()
+class App:
+    def __init__(self,root,smoke=False,session=None,on_logout=None):
+        if not smoke and session is None:raise ValueError("Customer authentication required")
+        self.root=root;self.session=session;self.on_logout=on_logout;self.closed=False;self.smoke=smoke;self.auth_events=queue.Queue();self.auth_checking=False;self.next_auth=time.monotonic()+45;self.store=session.store if session else STORE
+        root.title("JAPZ Vision Pro | Windows "+VERSION);root.geometry("1360x820");root.minsize(1040,640);root.configure(bg=BG)
         self.devices=[];self.storage_ok=True
         if not smoke:
-            try:self.devices=load()
+            try:
+                if not self.store.exists() and STORE.exists():
+                    if messagebox.askyesno("Import existing cameras","An older local camera library exists in this Windows profile. Import a copy into the signed-in account only if you are authorized to access these cameras?",parent=root):save(load(STORE),self.store)
+                self.devices=load(self.store)
             except Exception:self.storage_ok=False;messagebox.showerror("Secure storage","Could not read encrypted devices. No data will be overwritten.")
         self.workers=[];self.tiles=[];self.page=0;self.count=4;self.full=False;self.update_queue=queue.Queue();self.checking=False;self.override=None
         style=ttk.Style(root);style.theme_use("clam")
@@ -132,7 +273,8 @@ class App:
         tk.Label(brand,text="VIDEO MANAGEMENT SYSTEM  /  WINDOWS",fg=GOLD,bg=PANEL,font=("Segoe UI",9)).pack(anchor="w")
         self.clock=tk.Label(self.top,bg=PANEL,fg=WHITE,font=("Segoe UI",11));self.clock.pack(side="right",padx=18)
         ttk.Button(self.top,text="Updates",command=lambda:self.check_updates(True)).pack(side="right",padx=8)
-        tk.Label(self.top,text="LOCAL WORKSPACE",bg="#203a32",fg=LIVE,padx=10,pady=6,font=("Segoe UI",9,"bold")).pack(side="right",padx=6)
+        ttk.Button(self.top,text="Sign out",command=self.close).pack(side="right",padx=6)
+        tk.Label(self.top,text="CUSTOMER ACCESS",bg="#203a32",fg=LIVE,padx=10,pady=6,font=("Segoe UI",9,"bold")).pack(side="right",padx=6)
         self.body=tk.Frame(root,bg=BG);self.body.pack(fill="both",expand=True,padx=16,pady=(0,14))
         self.sidebar=tk.Frame(self.body,bg=PANEL,width=275);self.sidebar.pack(side="left",fill="y",padx=(0,12));self.sidebar.pack_propagate(False)
         tk.Label(self.sidebar,text="Device manager",fg=WHITE,bg=PANEL,font=("Segoe UI",17,"bold")).pack(anchor="w",padx=16,pady=(18,2))
@@ -171,8 +313,8 @@ class App:
             ttk.Button(self.controls,text=label,command=fn).pack(side="right",padx=(4,0))
         self.grid=tk.Frame(self.right,bg=BG);self.grid.pack(fill="both",expand=True)
         self.footer=tk.Label(self.right,text="",bg=BG,fg=MUTED,font=("Segoe UI",9),anchor="w");self.footer.pack(fill="x",pady=(6,0))
-        self.refresh();self.start_grid();root.after(70,self.tick);root.protocol("WM_DELETE_WINDOW",self.close);root.bind("<Escape>",lambda _:self.escape());root.bind("<F11>",lambda _:self.toggle())
-        if not smoke:root.after(900,lambda:self.check_updates(False))
+        self.refresh();self.start_grid();self.tick_id=root.after(70,self.tick);root.protocol("WM_DELETE_WINDOW",self.close);root.bind("<Escape>",lambda _:self.escape());root.bind("<F11>",lambda _:self.toggle())
+        self.update_id=root.after(900,lambda:self.check_updates(False)) if not smoke else None
     def selection_changed(self):
         state="normal" if self.selected() is not None else "disabled"
         for b in self.action_buttons:b.configure(state=state)
@@ -191,7 +333,7 @@ class App:
     def selected(self):
         sel=self.listbox.curselection();return self.filtered[sel[0]] if sel else None
     def persist(self,old):
-        try: save(self.devices);return True
+        try: save(self.devices,self.store);return True
         except Exception: self.devices=old;messagebox.showerror("Save failed","Secure storage unavailable.");return False
     def edit(self,index=None):
         if not self.storage_ok: return
@@ -315,6 +457,18 @@ class App:
             ttk.Button(row,text="Later",command=dialog.destroy).pack(side="left",padx=6)
         elif manual:messagebox.showinfo("JAPZ updates",{"current":"You are using the latest version ("+VERSION+").","missing":"New version exists but Windows download is unavailable.","error":"Unable to check stable releases. Check internet or try again later."}.get(status,"No update available."))
     def tick(self):
+        if self.closed:return
+        if self.session and not self.smoke:
+            try:
+                valid=self.auth_events.get_nowait();self.auth_checking=False
+                if not valid:self.close("Account session unavailable. Please sign in again.");return
+            except queue.Empty:pass
+            if not self.auth_checking and time.monotonic()>=self.next_auth:
+                self.auth_checking=True;self.next_auth=time.monotonic()+60
+                def validate():
+                    try:self.session.check();self.auth_events.put(True)
+                    except Exception:self.auth_events.put(False)
+                threading.Thread(target=validate,daemon=True).start()
         self.clock.config(text=time.strftime("%d %b %Y  |  %H:%M:%S"))
         live=sum(w.status=="Live" for w in self.workers);self.stats.config(text=f"{live} LIVE  /  {len(self.devices)} SAVED")
         try:
@@ -326,19 +480,34 @@ class App:
             try:
                 frame=w.frames.get_nowait();img=Image.fromarray(frame);img.thumbnail((max(1,label.winfo_width()),max(1,label.winfo_height())));photo=ImageTk.PhotoImage(img);label.configure(image=photo,text="");label.image=photo
             except queue.Empty:pass
-        self.root.after(70,self.tick)
-    def close(self):self.stop();self.root.destroy()
+        self.tick_id=self.root.after(70,self.tick)
+    def close(self,reason=""):
+        if self.closed:return
+        self.closed=True;self.stop()
+        for aid in (self.tick_id,self.update_id):
+            if aid is not None:
+                try:self.root.after_cancel(aid)
+                except tk.TclError:pass
+        self.root.destroy()
+        if self.on_logout:self.on_logout(reason)
 if __name__=="__main__":
     import sys
-    root=tk.Tk();app=App(root,smoke="--smoke-test" in sys.argv)
+    root=tk.Tk()
     if "--smoke-test" in sys.argv:
-        root.update_idletasks()
+        login=Login(root,smoke=True);root.update_idletasks();assert login.dashboard is None
+        login.switch("forgot");login.switch("login")
+        try:Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"admin","enabled":1}});raise AssertionError("Admin accepted")
+        except ValueError:pass
+        session=Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"customer","enabled":1}})
+        login.open_dashboard(session);app=login.dashboard;root.update_idletasks()
         for n in (1,4,9,16):
             app.layout(n);root.update_idletasks();assert len(app.grid.winfo_children())==n
         app.search.set("no-match");root.update_idletasks();assert not app.filtered
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==16
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.0")==version_tuple(VERSION)
-        app.close()
-    else:root.mainloop()
+        assert version_tuple("windows-v10.1")==version_tuple(VERSION)
+        app.close();assert login.dashboard is None and login.session is None
+        login.close()
+    else:
+        Login(root);root.mainloop()
