@@ -101,6 +101,47 @@ def multicast_discover(cancel,adapter=None,seconds=5):
                 outside=bool(adapter and ipaddress.IPv4Address(d["ip"]) not in ipaddress.IPv4Network((adapter["ip"],adapter["prefix"]),strict=False))
                 d["status"]="ONVIF discovered (other subnet)" if outside else "ONVIF discovered";d["ports"]="";found.setdefault(d["ip"],d)
     return found
+def sadp_response(raw,peer,request_id):
+    # Discovery only, no activation, reset, cloud binding or configuration changes.
+    if not local_ip(peer):return None
+    try:
+        root=parse_xml(raw)
+        if root.tag.rsplit("}",1)[-1]!="ProbeMatch" or value(root,"Uuid").casefold()!=request_id.casefold() or value(root,"Types").casefold()!="inquiry":return None
+        ip=local_ip(value(root,"IPv4Address") or value(root,"Ipv4Address"))
+        if not ip or ip!=peer:return None
+        model=value(root,"DeviceDescription")[:100]
+        if not model:return None
+        def number(key,default,maximum):
+            try:n=int(value(root,key));return n if 0<n<=maximum else default
+            except ValueError:return default
+        port=number("HttpPort",80,65535);sdk=number("CommandPort",8000,65535)
+        count=min(64,number("DigitalChannelNum",0,1024)+number("AnalogChannelNum",0,1024)) or 1
+        state={"true":"Active","false":"Inactive"}.get(value(root,"Activated").lower(),"Activation unknown")
+        return {"ip":ip,"name":model,"hardware":model,"endpoint":"http://"+ip+":"+str(port)+"/onvif/device_service","kind":"SADP","status":"SADP discovered · "+state,"ports":str(port)+", "+str(sdk),"sdk_port":sdk,"count":count,"activated":state}
+    except Exception:return None
+
+def sadp_discover(cancel,adapter=None,seconds=3):
+    found={};request_id=str(uuid.uuid4()).upper();source=adapter["ip"] if adapter else ""
+    probe=('<Probe><Uuid>'+request_id+'</Uuid><Types>inquiry</Types></Probe>').encode()
+    group="239.255.255.250"
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_UDP) as sock:
+        sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        sock.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_TTL,1)
+        if source:sock.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_IF,socket.inet_aton(source))
+        try:
+            sock.bind(("",37020));sock.setsockopt(socket.IPPROTO_IP,socket.IP_ADD_MEMBERSHIP,socket.inet_aton(group)+socket.inet_aton(source or "0.0.0.0"))
+        except OSError:
+            # Some hosts reserve the discovery port; a fresh socket supports unicast replies.
+            return {}
+        sock.settimeout(.35);sock.sendto(probe,(group,37020))
+        deadline=time.monotonic()+seconds
+        while not cancel.is_set() and time.monotonic()<deadline and len(found)<128:
+            try:raw,peer=sock.recvfrom(65535)
+            except socket.timeout:continue
+            row=sadp_response(raw,peer[0],request_id)
+            if row:found[row["ip"]]=row
+    return found
+
 def candidate_ports(ip,source,cancel,ports=(554,8554,8000,37777)):
     if not local_ip(ip):raise ValueError("Private local device IP required")
     open_ports=[]
@@ -125,6 +166,13 @@ def discover(cancel,adapter=None,include_candidates=False,progress=None):
     try:found=multicast_discover(cancel,adapter)
     except OSError:
         if not include_candidates:raise
+    if not cancel.is_set():
+        try:
+            for ip,row in sadp_discover(cancel,adapter).items():
+                if ip in found:
+                    row["endpoint"]=found[ip]["endpoint"];row["onvif"]=True
+                found[ip]=row
+        except OSError:pass
     if adapter and include_candidates and not cancel.is_set():
         network=scan_network(adapter);source=adapter["ip"]
         hosts=[str(ip) for ip in network.hosts() if str(ip)!=source and local_ip(str(ip)) and str(ip) not in found]
@@ -140,7 +188,7 @@ def discover(cancel,adapter=None,include_candidates=False,progress=None):
                 except Exception:continue
                 if ports:
                     found[ip]={"ip":ip,"endpoint":"http://"+ip+"/onvif/device_service","name":"Possible camera / recorder","hardware":"Not verified","kind":"Candidate","status":"CCTV port open; unverified","ports":", ".join(map(str,ports))}
-    return sorted(found.values(),key=lambda d:(not d.get("status","").startswith("ONVIF discovered"),ipaddress.IPv4Address(d["ip"])))
+    return sorted(found.values(),key=lambda d:(not d.get("status","").startswith(("ONVIF discovered","SADP discovered")),ipaddress.IPv4Address(d["ip"])))
 def soap(endpoint,ip,namespace,action,body,username,password):
     safe_endpoint(endpoint,ip)
     nonce=os.urandom(20);created=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

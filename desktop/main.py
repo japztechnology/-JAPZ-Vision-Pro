@@ -20,7 +20,7 @@ import hik_sdk
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.22"
+VERSION="10.23"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -974,7 +974,7 @@ class DiscoveryWizard:
         for k,d in enumerate(self.found):
             if term and term not in (d["ip"]+" "+d["name"]+" "+d.get("hardware","")).casefold():continue
             u=urlsplit(d["endpoint"]);p=u.port or (443 if u.scheme=="https" else 80)
-            confirmed=d.get("status","").startswith("ONVIF discovered")
+            confirmed=d.get("status","").startswith(("ONVIF discovered","SADP discovered"))
             self.tree.insert("","end",iid=str(k),values=(d["ip"],d["name"],d.get("hardware","Not reported"),d.get("ports") or str(p),str(p) if confirmed else "Unverified",d.get("status","ONVIF discovered"),"Yes" if d["ip"] in saved_ips else "No"))
         self.online_total.config(text="Total ("+str(len(self.found))+")")
     def saved_index(self):
@@ -1046,7 +1046,7 @@ class DiscoveryWizard:
         self.method=ttk.Combobox(form,state="readonly",values=("ONVIF (HTTP / HTTPS)","Hikvision / HiLook (RTSP)","Dahua (RTSP)","Hikvision SDK (8000 login + RTSP video)"),font=("Segoe UI",12));self.method.grid(row=0,column=1,sticky="ew",pady=5)
         self.method.current(0)
         self.entries={}
-        fields=[("name","Device name",device["name"] if device and device.get("kind")!="Candidate" else ""),("ip","IP address",device["ip"] if device else ""),("port","Service port",str(urlsplit(device["endpoint"]).port or (443 if device["endpoint"].startswith("https:") else 80)) if device else "80"),("username","User name","admin"),("password","Password",""),("count","Number of channels","1"),("rtsp","RTSP video port","554")]
+        fields=[("name","Device name",device["name"] if device and device.get("kind")!="Candidate" else ""),("ip","IP address",device["ip"] if device else ""),("port","Service port",str(urlsplit(device["endpoint"]).port or (443 if device["endpoint"].startswith("https:") else 80)) if device else "80"),("username","User name","admin"),("password","Password",""),("count","Number of channels",str(device.get("count",1)) if device else "1"),("rtsp","RTSP video port","554")]
         for idx,(key,label,initial) in enumerate(fields,1):
             label_widget=tk.Label(form,text=label,bg=PANEL,fg=GOLD,font=("Segoe UI",11));label_widget.grid(row=idx,column=0,sticky="w",padx=(0,14),pady=5)
             if key=="port":self.port_label=label_widget
@@ -1063,6 +1063,8 @@ class DiscoveryWizard:
         ttk.Button(sdkrow,text="Get SDK",command=lambda:webbrowser.open("https://pro-av.hikvision.com/en/support/tools/hitools/clc33f9cd4117c753a/")).pack(side="left",padx=5)
         self.sdk_note=tk.Label(sdkrow,text="SDK selected" if self.sdk_folder else "Optional SDK not selected",bg=PANEL,fg=MUTED);self.sdk_note.pack(side="left",padx=5)
         self.method.bind("<<ComboboxSelected>>",lambda _:self.change_method())
+        if device and device.get("kind")=="SADP":
+            self.method.current(1);self.change_method()
         self.action("Test connection",self.test_connection,side="left")
         self.action("Remote access help",self.remote_help,side="left")
         self.action("Cancel",self.show_scan,side="left");self.action("Add and new",lambda:self.connect_method(True));self.action("Add / preview",self.connect_method,True)
@@ -1215,14 +1217,14 @@ class DiscoveryWizard:
             elif kind=="scan":
                 self.busy=False;self.progress.stop()
                 if self.refreshing:
-                    remembered={d["ip"]:d for d in self.found if not d.get("status","").startswith("ONVIF discovered")};remembered.update({d["ip"]:d for d in result});self.found=list(remembered.values())
+                    remembered={d["ip"]:d for d in self.found if not d.get("status","").startswith(("ONVIF discovered","SADP discovered"))};remembered.update({d["ip"]:d for d in result});self.found=list(remembered.values())
                 else:self.found=result
-                self.refreshing=False;self.refresh_online();confirmed=sum(d.get("status","").startswith("ONVIF discovered") for d in self.found);result=self.found
-                self.status.config(text=f"{confirmed} ONVIF device(s), {len(result)-confirmed} unverified CCTV candidate(s)." if result else "No device found. Verify NVR IP/subnet, Wi-Fi isolation, ONVIF and firewall. Manual IP is available.")
+                self.refreshing=False;self.refresh_online();confirmed=sum(d.get("status","").startswith(("ONVIF discovered","SADP discovered")) for d in self.found);result=self.found
+                self.status.config(text=f"{confirmed} ONVIF/SADP device(s), {len(result)-confirmed} unverified CCTV candidate(s)." if result else "No device found. Verify NVR IP/subnet, Wi-Fi isolation, ONVIF and firewall. Manual IP is available.")
             elif kind=="ipcheck":
                 self.busy=False;self.progress.stop();ip,rows=result
                 if rows:
-                    known=next((d for d in self.found if d["ip"]==ip and d.get("status","").startswith("ONVIF discovered")),None)
+                    known=next((d for d in self.found if d["ip"]==ip and d.get("status","").startswith(("ONVIF discovered","SADP discovered"))),None)
                     if not known:self.found=[d for d in self.found if d["ip"]!=ip]+rows
                     self.refresh_online();self.status.config(text="Device service reachable at "+ip+". Select the row to connect. Device type is not verified.")
                 else:self.status.config(text="No tested CCTV/web service reachable at "+ip+". Check routing, firewall, actual device address and service ports.")
@@ -1640,7 +1642,10 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.22")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.23")==version_tuple(VERSION)
+        sample=b"<ProbeMatch><Uuid>test</Uuid><Types>inquiry</Types><IPv4Address>10.0.0.2</IPv4Address><DeviceDescription>Test NVR</DeviceDescription><Activated>true</Activated><DigitalChannelNum>64</DigitalChannelNum></ProbeMatch>"
+        assert onvif_local.sadp_response(sample,"10.0.0.2","test")["count"]==64
+        assert onvif_local.sadp_response(sample,"10.0.0.3","test") is None
         info=hik_sdk.DeviceInfo();info.analog=4;info.ip_low=16;assert hik_sdk.channel_counts(info)==(4,16)
         assert checksum_from_text("\ufeff"+ "a"*64+"  "+UPDATE_ASSET)=="a"*64
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
