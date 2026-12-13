@@ -19,7 +19,7 @@ import onvif_local
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.15"
+VERSION="10.16"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -713,11 +713,11 @@ class Login:
         self.root.destroy()
 class DiscoveryWizard:
     def __init__(self,app):
-        self.app=app;self.closed=False;self.busy=False;self.cancel=threading.Event();self.events=queue.Queue();self.found=[];self.rows=[];self.preview=None;self.preview_index=None;self.verified=set();self.job=None;self.adapters=[];self.adapter_index=0;self.adapter_loading=False
-        self.win=tk.Toplevel(app.root);self.win.title("JAPZ Vision Pro | Add camera");self.win.geometry("1000x700");self.win.minsize(850,620);self.win.configure(bg=BG);self.win.transient(app.root);self.win.grab_set();self.win.protocol("WM_DELETE_WINDOW",self.close)
+        self.app=app;self.closed=False;self.busy=False;self.cancel=threading.Event();self.events=queue.Queue();self.found=[];self.rows=[];self.preview=None;self.preview_index=None;self.verified=set();self.job=None;self.adapters=[];self.adapter_index=0;self.adapter_loading=False;self.screen="manager";self.auto_refresh=True;self.next_refresh=time.monotonic()+60;self.refreshing=False
+        self.win=tk.Toplevel(app.root);self.win.title("JAPZ Vision Pro | Device management");self.win.geometry("1220x790");self.win.minsize(940,690);self.win.configure(bg=BG);self.win.transient(app.root);self.win.grab_set();self.win.protocol("WM_DELETE_WINDOW",self.close)
         top=tk.Frame(self.win,bg=PANEL);top.pack(fill="x",padx=12,pady=12);brand_label(top,48,PANEL).pack(side="left",padx=10,pady=8)
-        tk.Label(top,text="Discover & connect cameras",bg=PANEL,fg=GOLD,font=("Segoe UI",20,"bold")).pack(side="left")
-        tk.Label(self.win,text="01  Discover     →     02  Authenticate     →     03  Preview & add",bg=BG,fg=GOLD,font=("Segoe UI",12,"bold")).pack(pady=(0,10))
+        tk.Label(top,text="Maintenance & device management",bg=PANEL,fg=GOLD,font=("Segoe UI",20,"bold")).pack(side="left")
+        self.steps=tk.Label(self.win,text="DEVICE MANAGEMENT  /  ONLINE DEVICES",bg=BG,fg=GOLD,font=("Segoe UI",12,"bold"));self.steps.pack(pady=(0,10))
         self.content=tk.Frame(self.win,bg=BG);self.content.pack(fill="both",expand=True,padx=16)
         self.status=tk.Label(self.win,bg=PANEL,fg=WHITE,anchor="w",wraplength=830,justify="left",padx=12,pady=8);self.status.pack(fill="x",padx=16,pady=(8,0))
         self.progress=ttk.Progressbar(self.win,mode="indeterminate");self.progress.pack(fill="x",padx=16,pady=(4,0))
@@ -730,27 +730,101 @@ class DiscoveryWizard:
             for c in frame.winfo_children():c.destroy()
     def action(self,label,fn,primary=False,side="right"):
         b=ttk.Button(self.buttons,text=label,command=fn,style="Gold.TButton" if primary else "TButton");b.pack(side=side,padx=4);return b
+    def manager_table(self,parent,columns):
+        frame=tk.Frame(parent,bg=BG);frame.pack(fill="both",expand=True)
+        tree=ttk.Treeview(frame,columns=tuple(c[0] for c in columns),show="headings",selectmode="browse",style="Manager.Treeview")
+        vertical=ttk.Scrollbar(frame,orient="vertical",command=tree.yview);vertical.pack(side="right",fill="y")
+        horizontal=ttk.Scrollbar(frame,orient="horizontal",command=tree.xview);horizontal.pack(side="bottom",fill="x")
+        tree.configure(yscrollcommand=vertical.set,xscrollcommand=horizontal.set)
+        for key,title,width in columns:tree.heading(key,text=title);tree.column(key,width=width,minwidth=65,stretch=True)
+        tree.pack(fill="both",expand=True);return tree
     def show_scan(self):
-        self.clear()
-        tk.Label(self.content,text="Find NVRs, DVRs and IP cameras on your local network",bg=BG,fg=WHITE,font=("Segoe UI",15,"bold")).pack(anchor="w",pady=8)
-        tk.Label(self.content,text="Select your Wi-Fi or Ethernet adapter. ONVIF devices and possible CCTV devices appear separately. Scan only networks you administer.",bg=BG,fg=MUTED,wraplength=800,justify="left").pack(anchor="w",pady=(0,8))
-        network_row=tk.Frame(self.content,bg=PANEL);network_row.pack(fill="x",pady=(0,8))
-        tk.Label(network_row,text="Network adapter",bg=PANEL,fg=GOLD).pack(side="left",padx=8)
-        self.adapter_choice=ttk.Combobox(network_row,state="readonly",width=48);self.adapter_choice.pack(side="left",fill="x",expand=True,padx=6,pady=7)
+        self.clear();self.screen="manager";self.steps.config(text="DEVICE MANAGEMENT  /  ONLINE DEVICES")
+        style=ttk.Style(self.win)
+        style.configure("Manager.Treeview",background="#151719",fieldbackground="#151719",foreground=WHITE,rowheight=27,borderwidth=0,font=("Segoe UI",10))
+        style.configure("Manager.Treeview.Heading",background="#292725",foreground=GOLD,font=("Segoe UI",10,"bold"))
+        style.map("Manager.Treeview",background=[("selected","#574426")],foreground=[("selected",WHITE)])
+        shell=tk.Frame(self.content,bg=BG);shell.pack(fill="both",expand=True)
+        nav=tk.Frame(shell,bg=PANEL,width=166,highlightbackground=LINE,highlightthickness=1);nav.pack(side="left",fill="y",padx=(0,10));nav.pack_propagate(False)
+        tk.Label(nav,text="Management",bg=PANEL,fg=GOLD,font=("Segoe UI",13,"bold")).pack(anchor="w",padx=10,pady=(14,10))
+        ttk.Button(nav,text="Devices",style="Gold.TButton",command=self.show_scan).pack(fill="x",padx=8,pady=3)
+        ttk.Button(nav,text="Add by IP",command=lambda:self.credentials(None)).pack(fill="x",padx=8,pady=3)
+        ttk.Button(nav,text="Online devices",command=self.scan).pack(fill="x",padx=8,pady=3)
+        ttk.Button(nav,text="Check NVR IP",command=self.check_ip).pack(fill="x",padx=8,pady=3)
+        ttk.Button(nav,text="Manual RTSP",command=self.manual).pack(fill="x",padx=8,pady=3)
+        tk.Label(nav,text="Private LAN / VPN\nAuthorized devices only",bg=PANEL,fg=MUTED,justify="left",wraplength=145).pack(side="bottom",anchor="w",padx=10,pady=12)
+        main=tk.Frame(shell,bg=BG);main.pack(side="left",fill="both",expand=True)
+        panes=tk.PanedWindow(main,orient="vertical",bg="#947332",sashwidth=5,showhandle=False,bd=0);panes.pack(fill="both",expand=True)
+        saved=tk.Frame(panes,bg=PANEL,padx=8,pady=8);online=tk.Frame(panes,bg=PANEL,padx=8,pady=8)
+        panes.add(saved,minsize=160,stretch="always");panes.add(online,minsize=230,stretch="always")
+        head=tk.Frame(saved,bg=PANEL);head.pack(fill="x",pady=(0,6))
+        tk.Label(head,text="Devices  /  Saved channels",bg=PANEL,fg=GOLD,font=("Segoe UI",14,"bold")).pack(side="left")
+        self.saved_total=tk.Label(head,bg=PANEL,fg=MUTED);self.saved_total.pack(side="right")
+        tools=tk.Frame(saved,bg=PANEL);tools.pack(fill="x",pady=(0,6))
+        for label,cmd in [("+ Add",lambda:self.credentials(None)),("Edit",self.edit_saved),("Delete",self.remove_saved),("Live view",self.watch_saved),("Refresh",self.refresh_saved)]:
+            ttk.Button(tools,text=label,command=cmd).pack(side="left",padx=(0,4))
+        self.saved_filter=tk.StringVar();tk.Entry(tools,textvariable=self.saved_filter,bg=BG,fg=WHITE,insertbackground=WHITE,width=20).pack(side="right",ipady=5)
+        tk.Label(tools,text="Filter",bg=PANEL,fg=MUTED).pack(side="right",padx=5)
+        self.saved_tree=self.manager_table(saved,[("name","Name",160),("group","Group / recorder",170),("ip","IP address",130),("port","RTSP port",75),("type","Connection",110),("status","Status",115)])
+        self.saved_filter.trace_add("write",lambda *_:self.refresh_saved());self.saved_tree.bind("<Double-Button-1>",lambda _:self.watch_saved());self.refresh_saved()
+        head=tk.Frame(online,bg=PANEL);head.pack(fill="x",pady=(0,5))
+        tk.Label(head,text="Online devices",bg=PANEL,fg=GOLD,font=("Segoe UI",14,"bold")).pack(side="left")
+        self.online_total=tk.Label(head,text="Total ("+str(len(self.found))+")",bg=PANEL,fg=MUTED);self.online_total.pack(side="right")
+        network_row=tk.Frame(online,bg=PANEL);network_row.pack(fill="x",pady=(0,5))
+        tk.Label(network_row,text="Network",bg=PANEL,fg=GOLD).pack(side="left",padx=(0,5))
+        self.adapter_choice=ttk.Combobox(network_row,state="readonly",width=26);self.adapter_choice.pack(side="left",fill="x",expand=True,padx=4)
         self.adapter_choice.bind("<<ComboboxSelected>>",lambda _:self.set_adapter())
-        ttk.Button(network_row,text="Refresh adapters",command=self.load_adapters).pack(side="right",padx=6)
+        ttk.Button(network_row,text="Refresh adapters",command=self.load_adapters).pack(side="right",padx=4)
         self.populate_adapters()
-        self.fallback=tk.BooleanVar(value=True)
-        tk.Checkbutton(self.content,text="Also find possible NVRs/cameras using common CCTV ports (local /24 maximum)",variable=self.fallback,bg=BG,fg=WHITE,selectcolor=PANEL,activebackground=BG,activeforeground=WHITE).pack(anchor="w",pady=(0,6))
-        self.tree=ttk.Treeview(self.content,columns=("name","ip","port","status"),show="headings",selectmode="browse")
-        for key,title,width in [("name","Device name",230),("ip","IP address",140),("port","Service ports",120),("status","Discovery status",240)]:
-            self.tree.heading(key,text=title);self.tree.column(key,width=width)
-        self.tree.pack(fill="both",expand=True);self.tree.bind("<Double-Button-1>",lambda _:self.connect_selected())
-        for k,d in enumerate(self.found):self.tree.insert("","end",iid=str(k),values=(d["name"],d["ip"],d.get("ports") or str(urlsplit(d["endpoint"]).port or (443 if d["endpoint"].startswith("https:") else 80)),d.get("status","ONVIF discovered")))
-        self.action("Cancel",self.close,side="left");self.action("Manual RTSP",self.manual,side="left");self.action("Manual IP",lambda:self.credentials(None),side="left")
-        self.action("Check NVR IP",self.check_ip,side="left")
-        self.action("Connect selected",self.connect_selected,True);self.action("Scan network",self.scan)
-        self.status.config(text="Choose your Wi-Fi adapter and click Scan network.")
+        options=tk.Frame(online,bg=PANEL);options.pack(fill="x",pady=(0,5))
+        self.fallback=tk.BooleanVar(value=True);self.auto_var=tk.BooleanVar(value=self.auto_refresh)
+        tk.Checkbutton(options,text="Find possible CCTV devices",variable=self.fallback,bg=PANEL,fg=WHITE,selectcolor=BG,activebackground=PANEL,activeforeground=WHITE).pack(side="left")
+        tk.Checkbutton(options,text="Refresh every 60s (ONVIF)",variable=self.auto_var,command=self.set_auto_refresh,bg=PANEL,fg=WHITE,selectcolor=BG,activebackground=PANEL,activeforeground=WHITE).pack(side="left")
+        self.online_filter=tk.StringVar();tk.Entry(options,textvariable=self.online_filter,bg=BG,fg=WHITE,insertbackground=WHITE,width=16).pack(side="right",ipady=4)
+        self.tree=self.manager_table(online,[("ip","IPv4",115),("name","Device name",145),("model","Model / hardware",140),("port","Service ports",105),("http","ONVIF / HTTP port",115),("status","Security / discovery",190),("added","Added",65)])
+        self.tree.bind("<Double-Button-1>",lambda _:self.connect_selected());self.online_filter.trace_add("write",lambda *_:self.refresh_online());self.refresh_online()
+        self.action("Close",self.close,side="left");self.action("Check NVR IP",self.check_ip,side="left")
+        self.action("Add selected",self.connect_selected,True);self.action("Scan network",self.scan)
+        self.status.config(text="Select Wi-Fi or Ethernet, scan, and add an online device. For a routed recorder, use Check NVR IP.")
+    def set_auto_refresh(self):
+        self.auto_refresh=self.auto_var.get();self.next_refresh=time.monotonic()+60
+    def refresh_saved(self):
+        if self.screen!="manager" or not self.saved_tree.winfo_exists():return
+        self.saved_tree.delete(*self.saved_tree.get_children());term=self.saved_filter.get().strip().casefold()
+        for idx,d in enumerate(self.app.devices):
+            u=urlsplit(d.get("url",""));host=u.hostname or "";group=d.get("group","")
+            if term and term not in (d.get("name","")+" "+group+" "+host).casefold():continue
+            status="Saved"
+            for stream in self.app.workers:
+                if stream.url in (d.get("url"),d.get("sub")):status=stream.status;break
+            self.saved_tree.insert("","end",iid=str(idx),values=(d.get("name","Camera"),group,host,u.port or 554,d.get("manufacturer") or ("ONVIF / RTSP" if d.get("profile") else "RTSP"),status))
+        self.saved_total.config(text="Total ("+str(len(self.app.devices))+")")
+    def refresh_online(self):
+        if self.screen!="manager" or not self.tree.winfo_exists():return
+        self.tree.delete(*self.tree.get_children());term=self.online_filter.get().strip().casefold()
+        saved_ips={urlsplit(d.get("url","")).hostname for d in self.app.devices}
+        for k,d in enumerate(self.found):
+            if term and term not in (d["ip"]+" "+d["name"]+" "+d.get("hardware","")).casefold():continue
+            u=urlsplit(d["endpoint"]);p=u.port or (443 if u.scheme=="https" else 80)
+            confirmed=d.get("status","").startswith("ONVIF discovered")
+            self.tree.insert("","end",iid=str(k),values=(d["ip"],d["name"],d.get("hardware","Not reported"),d.get("ports") or str(p),str(p) if confirmed else "Unverified",d.get("status","ONVIF discovered"),"Yes" if d["ip"] in saved_ips else "No"))
+        self.online_total.config(text="Total ("+str(len(self.found))+")")
+    def saved_index(self):
+        if self.busy:return None
+        selected=self.saved_tree.selection()
+        if not selected:self.status.config(text="Select a saved channel first.");return None
+        return int(selected[0])
+    def edit_saved(self):
+        idx=self.saved_index()
+        if idx is not None:self.close();self.app.edit(idx)
+    def watch_saved(self):
+        idx=self.saved_index()
+        if idx is not None:self.close();self.app.page=idx;self.app.count=1;self.app.start_grid()
+    def remove_saved(self):
+        idx=self.saved_index()
+        if idx is None or not messagebox.askyesno("Remove saved channel","Remove the selected saved channel from this account?",parent=self.win):return
+        old=self.app.devices.copy();self.app.devices.pop(idx)
+        if self.app.persist(old):self.app.refresh();self.app.start_grid();self.refresh_saved();self.refresh_online()
     def populate_adapters(self):
         self.adapter_choice["values"]=[a["name"]+"  |  "+a["ip"]+"/"+str(a["prefix"]) for a in self.adapters]
         if self.adapters:self.adapter_choice.current(min(self.adapter_index,len(self.adapters)-1))
@@ -764,11 +838,11 @@ class DiscoveryWizard:
             try:self.events.put(("adapters",onvif_local.adapters()))
             except Exception:self.events.put(("adapters",[]))
         threading.Thread(target=work,daemon=True).start()
-    def scan(self):
-        if self.busy or self.adapter_loading:return
+    def scan(self,automatic=False):
+        if self.screen!="manager" or self.busy or self.adapter_loading:return
         if not self.adapters:
             self.status.config(text="No active local IPv4 adapter listed. Refresh adapters or use Manual IP.");return
-        self.set_adapter();adapter=self.adapters[self.adapter_index];fallback=self.fallback.get()
+        self.set_adapter();adapter=self.adapters[self.adapter_index];fallback=self.fallback.get() and not automatic;self.refreshing=automatic;self.next_refresh=time.monotonic()+60
         self.busy=True;self.status.config(text="Scanning "+adapter["name"]+" ("+adapter["ip"]+") for ONVIF devices…");self.progress.start(14)
         def work():
             try:self.events.put(("scan",onvif_local.discover(self.cancel,adapter,fallback,lambda msg:self.events.put(("progress",msg)))))
@@ -796,42 +870,59 @@ class DiscoveryWizard:
         self.credentials(self.found[int(selected[0])])
     def credentials(self,device):
         if self.busy:return
-        self.clear();self.device=device
-        tk.Label(self.content,text="Connect to your device",bg=BG,fg=WHITE,font=("Segoe UI",18,"bold")).pack(anchor="w",pady=10)
-        tk.Label(self.content,text="Enter the camera or recorder's own login, not your JAPZ account. Credentials stay in this PC's encrypted device library when saved. Local HTTP/RTSP may be unencrypted on the network.",bg=BG,fg=MUTED,wraplength=800,justify="left").pack(anchor="w",pady=8)
+        self.clear();self.screen="credentials";self.steps.config(text="ADD DEVICE  /  CONNECT BY IP");self.device=device
+        tk.Label(self.content,text="Add device",bg=BG,fg=WHITE,font=("Segoe UI",20,"bold")).pack(anchor="w",pady=(4,6))
+        tk.Label(self.content,text="Choose the recorder connection protocol. Port 8000 is the Hikvision SDK port, not ONVIF or RTSP.",bg=BG,fg=MUTED,wraplength=850,justify="left").pack(anchor="w",pady=(0,8))
+        form=tk.Frame(self.content,bg=PANEL,padx=18,pady=12,highlightbackground=LINE,highlightthickness=1);form.pack(fill="x");form.columnconfigure(1,weight=1)
+        tk.Label(form,text="Adding mode",bg=PANEL,fg=GOLD).grid(row=0,column=0,sticky="w",padx=(0,14),pady=5)
+        self.method=ttk.Combobox(form,state="readonly",values=("ONVIF (HTTP / HTTPS)","Hikvision / HiLook (RTSP)","Dahua (RTSP)"),font=("Segoe UI",12));self.method.grid(row=0,column=1,sticky="ew",pady=5)
+        self.method.current(0)
         self.entries={}
-        for key,label,initial in [("ip","Local IPv4 address",device["ip"] if device else ""),("port","ONVIF port",str(urlsplit(device["endpoint"]).port or (443 if device["endpoint"].startswith("https:") else 80)) if device else "80"),("username","Device username",""),("password","Device password","")]:
-            tk.Label(self.content,text=label,bg=BG,fg=GOLD,font=("Segoe UI",11)).pack(anchor="w",pady=(7,2))
-            line=tk.Frame(self.content,bg=PANEL);line.pack(fill="x")
-            e=tk.Entry(line,bg=PANEL,fg=WHITE,insertbackground=WHITE,font=("Segoe UI",13),show="*" if key=="password" else "");e.pack(side="left",fill="x",expand=True,ipady=8,padx=8);e.insert(0,initial);self.entries[key]=e
-            if key in ("ip","port") and device and device.get("kind")!="Candidate":e.config(state="readonly",readonlybackground=PANEL)
-            if key=="password":
-                ttk.Button(line,text="Show / hide",command=lambda e=e:e.config(show="" if e.cget("show") else "*")).pack(side="right",padx=5)
-        self.action("Back",self.show_scan,side="left");self.action("Direct RTSP (Hikvision / Dahua)",self.vendor_connect,side="left");self.action("Connect & load channels",self.load_channels,True);self.status.config(text="Use ONVIF, or Direct RTSP for supported recorders.")
+        fields=[("name","Device name",device["name"] if device and device.get("kind")!="Candidate" else ""),("ip","IP address",device["ip"] if device else ""),("port","Service port",str(urlsplit(device["endpoint"]).port or (443 if device["endpoint"].startswith("https:") else 80)) if device else "80"),("username","User name","admin"),("password","Password",""),("count","Number of channels","1")]
+        for idx,(key,label,initial) in enumerate(fields,1):
+            label_widget=tk.Label(form,text=label,bg=PANEL,fg=GOLD,font=("Segoe UI",11));label_widget.grid(row=idx,column=0,sticky="w",padx=(0,14),pady=5)
+            if key=="port":self.port_label=label_widget
+            line=tk.Frame(form,bg=BG,highlightbackground=LINE,highlightthickness=1);line.grid(row=idx,column=1,sticky="ew",pady=4)
+            e=tk.Entry(line,bg=BG,fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",12),show="*" if key=="password" else "");e.pack(side="left",fill="x",expand=True,ipady=7,padx=8);e.insert(0,initial);self.entries[key]=e
+            if key=="password":ttk.Button(line,text="Show / hide",command=lambda e=e:e.config(show="" if e.cget("show") else "*")).pack(side="right",padx=4)
+        self.secure=tk.BooleanVar(value=bool(device and device["endpoint"].startswith("https:")))
+        tk.Checkbutton(form,text="Use HTTPS for ONVIF",variable=self.secure,bg=PANEL,fg=WHITE,selectcolor=BG,activebackground=PANEL,activeforeground=WHITE).grid(row=7,column=1,sticky="w")
+        self.method.bind("<<ComboboxSelected>>",lambda _:self.change_method())
+        self.action("Back",self.show_scan,side="left");self.action("Connect & preview",self.connect_method,True)
+        self.status.config(text="ONVIF uses the web service port (usually 80/443). Direct RTSP usually uses 554. Enter the device's own credentials.")
+    def change_method(self):
+        vendor=self.method.current()!=0;entry=self.entries["port"];entry.delete(0,"end");entry.insert(0,"554" if vendor else ("443" if self.secure.get() else "80"))
+        self.port_label.config(text="RTSP port" if vendor else "ONVIF port")
+        self.status.config(text="Direct RTSP: enter the actual channel count; preview verifies video." if vendor else "ONVIF: enable the service and use an authorized ONVIF account.")
+    def connect_method(self):
+        if self.method.current()==0:self.load_channels()
+        else:self.vendor_connect()
     def vendor_connect(self):
         if self.busy:return
         data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
-        if not ip or not data["username"].strip() or not data["password"]:self.status.config(text="Enter device IP, username and password first.");return
-        from tkinter import simpledialog
-        brand=simpledialog.askstring("Recorder brand","Enter Hikvision or Dahua (only if this is your recorder brand).",parent=self.win)
-        if not brand:return
-        brand=brand.strip().title()
-        if brand not in ("Hikvision","Dahua"):self.status.config(text="Use Manual RTSP for another brand.");return
-        port=simpledialog.askinteger("RTSP port","Enter the configured RTSP port.",initialvalue=554,minvalue=1,maxvalue=65535,parent=self.win)
-        if port is None:return
-        count=simpledialog.askinteger("Recorder channels","Enter the number of recorder channels.",initialvalue=1,minvalue=1,maxvalue=64,parent=self.win)
-        if count is None:return
+        if not ip or not data["username"].strip() or not data["password"]:self.status.config(text="Enter device IP, username and password.");return
+        try:
+            port=int(data["port"]);count=int(data["count"])
+            if not 1<=port<=65535 or not 1<=count<=64:raise ValueError()
+        except ValueError:self.status.config(text="Enter a valid RTSP port and channel count (1–64).");return
+        brand="Hikvision" if self.method.current()==1 else "Dahua"
         self.rows=onvif_local.vendor_profiles(ip,port,brand,count,data["username"].strip(),data["password"]);self.verified=set()
-        self.entries["password"].delete(0,"end");self.channels();self.status.config(text="These are configured channel addresses, not discovered channels. Preview a live stream to verify credentials and access.")
+        if data["name"].strip():
+            for row in self.rows:row["group"]=data["name"].strip()+" ("+ip+")"
+        self.entries["password"].delete(0,"end");self.channels();self.status.config(text="Configured channel addresses — not discovered channels. Select a channel and preview live video before saving.")
     def load_channels(self):
         if self.busy:return
         data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
         try:port=int(data["port"]);assert 1<=port<=65535
         except Exception:self.status.config(text="Enter a valid ONVIF port.");return
         if not ip or not data["username"].strip() or not data["password"]:self.status.config(text="Enter a local IPv4 address, username and password.");return
-        device=self.device if self.device and self.device.get("kind")!="Candidate" else {"ip":ip,"endpoint":"http://"+ip+":"+str(port)+"/onvif/device_service","name":"ONVIF device"}
+        if port==8000:self.status.config(text="8000 is usually Hikvision SDK, not ONVIF. Select RTSP or enter the actual ONVIF web port.");return
+        scheme="https" if self.secure.get() else "http"
+        device={"ip":ip,"endpoint":scheme+"://"+ip+":"+str(port)+"/onvif/device_service","name":data["name"].strip() or "ONVIF device"}
+        if self.device and self.device.get("kind")!="Candidate" and self.device["ip"]==ip:
+            known=urlsplit(self.device["endpoint"])
+            if known.scheme==scheme and (known.port or (443 if scheme=="https" else 80))==port:device["endpoint"]=self.device["endpoint"]
         self.busy=True;self.progress.start(14);self.status.config(text="Authenticating and reading ONVIF media profiles…")
-        self.entries["password"].delete(0,"end")
         def work():
             try:self.events.put(("channels",onvif_local.profiles(device,data["username"].strip(),data["password"],self.cancel)))
             except HTTPError as e:
@@ -844,7 +935,7 @@ class DiscoveryWizard:
             except Exception:self.events.put(("error","ONVIF Media1 or profile access failed. Verify ONVIF permissions, clock and support, or try Direct RTSP."))
         threading.Thread(target=work,daemon=True).start()
     def channels(self):
-        self.clear()
+        self.clear();self.screen="channels";self.steps.config(text="ADD DEVICE  /  LIVE PREVIEW & CHANNEL SELECTION")
         tk.Label(self.content,text="Preview and select channels",bg=BG,fg=WHITE,font=("Segoe UI",18,"bold")).pack(anchor="w",pady=(0,8))
         body=tk.Frame(self.content,bg=BG);body.pack(fill="both",expand=True)
         self.channels_tree=ttk.Treeview(body,columns=("name","resolution","source"),show="headings",selectmode="extended")
@@ -885,16 +976,22 @@ class DiscoveryWizard:
             if kind=="progress":self.status.config(text=result)
             elif kind=="adapters":
                 self.adapter_loading=False;self.adapters=result;self.adapter_index=0
-                if hasattr(self,"adapter_choice") and self.adapter_choice.winfo_exists():self.populate_adapters()
+                if hasattr(self,"adapter_choice") and self.adapter_choice.winfo_exists():
+                    self.populate_adapters()
+                    if self.adapters and self.auto_refresh and not self.app.smoke:self.scan(automatic=True)
             elif kind=="scan":
-                self.busy=False;self.progress.stop();self.found=result;self.show_scan();confirmed=sum(d.get("status","").startswith("ONVIF discovered") for d in result)
+                self.busy=False;self.progress.stop()
+                if self.refreshing:
+                    remembered={d["ip"]:d for d in self.found if not d.get("status","").startswith("ONVIF discovered")};remembered.update({d["ip"]:d for d in result});self.found=list(remembered.values())
+                else:self.found=result
+                self.refreshing=False;self.refresh_online();confirmed=sum(d.get("status","").startswith("ONVIF discovered") for d in self.found);result=self.found
                 self.status.config(text=f"{confirmed} ONVIF device(s), {len(result)-confirmed} unverified CCTV candidate(s)." if result else "No device found. Verify NVR IP/subnet, Wi-Fi isolation, ONVIF and firewall. Manual IP is available.")
             elif kind=="ipcheck":
                 self.busy=False;self.progress.stop();ip,rows=result
                 if rows:
                     known=next((d for d in self.found if d["ip"]==ip and d.get("status","").startswith("ONVIF discovered")),None)
                     if not known:self.found=[d for d in self.found if d["ip"]!=ip]+rows
-                    self.show_scan();self.status.config(text="Device service reachable at "+ip+". Select the row to connect. Device type is not verified.")
+                    self.refresh_online();self.status.config(text="Device service reachable at "+ip+". Select the row to connect. Device type is not verified.")
                 else:self.status.config(text="No tested CCTV/web service reachable at "+ip+". Check routing, firewall, actual device address and service ports.")
             elif kind=="channels":
                 self.busy=False;self.progress.stop();self.rows=result;self.verified=set()
@@ -910,6 +1007,8 @@ class DiscoveryWizard:
                     self.verified.add(self.preview_index);im=Image.fromarray(frame);im.thumbnail((max(1,self.preview_label.winfo_width()),max(1,self.preview_label.winfo_height())));photo=ImageTk.PhotoImage(im,master=self.win);self.preview_label.config(image=photo,text="");self.preview_label.image=photo
             except queue.Empty:pass
             if self.preview.status!="Live":self.preview_label.config(image="",text=self.preview.status);self.preview_label.image=None
+        if self.screen=="manager" and self.auto_refresh and not self.busy and not self.adapter_loading and not self.app.smoke and time.monotonic()>=self.next_refresh:
+            self.next_refresh=time.monotonic()+60;self.scan(automatic=True)
         self.timer=self.win.after(100,self.poll)
     def close(self):
         if self.closed:return
@@ -956,14 +1055,14 @@ class App:
         tk.Label(account,text=("Customer"),bg="#0e1012",fg=WHITE,font=("Segoe UI",11,"bold")).pack(anchor="w")
         tk.Label(account,text="Customer workspace",bg="#0e1012",fg=GOLD,font=("Segoe UI",9)).pack(anchor="w")
         self.nav=tk.Frame(root,bg="#141416",highlightbackground="#85672d",highlightthickness=1);self.nav.pack(fill="x",padx=8,pady=(0,6))
-        for n,(label,fn) in enumerate([("Live view",self.reconnect_live),("Playback",self.replay),("Events",self.show_events),("Monitoring settings",self.monitor_settings),("Updates",lambda:self.check_updates(True))]):
+        for n,(label,fn) in enumerate([("Live view",self.reconnect_live),("Device management",self.edit),("Playback",self.replay),("Events",self.show_events),("Monitoring settings",self.monitor_settings),("Updates",lambda:self.check_updates(True))]):
             self.nav.columnconfigure(n,weight=1)
             ttk.Button(self.nav,text=label,style="Gold.TButton" if n==0 else "TButton",command=fn).grid(row=0,column=n,sticky="ew",padx=4,pady=4)
         self.body=tk.Frame(root,bg=BG);self.body.pack(fill="both",expand=True,padx=8,pady=(0,6))
         self.sidebar=tk.Frame(self.body,bg=PANEL,width=245,highlightbackground="#79602d",highlightthickness=1);self.sidebar.pack(side="left",fill="y",padx=(0,12));self.sidebar.pack_propagate(False)
         tk.Label(self.sidebar,text="Device manager",fg=WHITE,bg=PANEL,font=("Segoe UI",17,"bold")).pack(anchor="w",padx=16,pady=(18,2))
         self.library_count=tk.Label(self.sidebar,bg=PANEL,fg=MUTED,font=("Segoe UI",10));self.library_count.pack(anchor="w",padx=16,pady=(0,12))
-        ttk.Button(self.sidebar,text="+  Add camera",style="Gold.TButton",command=self.edit).pack(fill="x",padx=14,pady=(0,10))
+        ttk.Button(self.sidebar,text="+  Device management",style="Gold.TButton",command=self.edit).pack(fill="x",padx=14,pady=(0,10))
         tk.Label(self.sidebar,text="SEARCH DEVICES",bg=PANEL,fg=MUTED,font=("Segoe UI",9,"bold")).pack(anchor="w",padx=16)
         self.search=tk.StringVar();self.search.trace_add("write",lambda *_:self.refresh())
         entry=tk.Entry(self.sidebar,textvariable=self.search,bg=BG,fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",11),highlightthickness=1,highlightbackground=LINE,highlightcolor=GOLD)
@@ -1285,12 +1384,15 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.15")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.16")==version_tuple(VERSION)
         assert checksum_from_text("\ufeff"+ "a"*64+"  "+UPDATE_ASSET)=="a"*64
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
         assert onvif_local.local_ip("8.8.8.8") is None
         assert onvif_local.stream_url("rtsp://192.168.1.20:554/live","192.168.1.20","user","p@ss").endswith("user:p%40ss@192.168.1.20:554/live")
-        app.edit();root.update_idletasks();assert app.discovery is not None;app.discovery.credentials(None);root.update_idletasks();app.discovery.close()
+        app.edit();root.update_idletasks();assert app.discovery is not None
+        manager=app.discovery;assert manager.saved_tree.winfo_exists() and manager.tree.winfo_exists()
+        manager.found=[{"ip":"192.168.1.20","name":"Test recorder","endpoint":"http://192.168.1.20/onvif/device_service","status":"ONVIF discovered","hardware":"Test"}];manager.refresh_online();assert len(manager.tree.get_children())==1
+        manager.credentials(None);root.update_idletasks();manager.method.current(1);manager.change_method();assert manager.entries["port"].get()=="554";manager.method.current(0);manager.change_method();assert manager.entries["port"].get()=="80";manager.close()
         assert manifest_candidate({"tag":"windows-v10.7","asset":UPDATE_ASSET,"sha256":"a"*64})[0]==(10,7,0)
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
