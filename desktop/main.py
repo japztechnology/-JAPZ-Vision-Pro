@@ -20,7 +20,7 @@ import hik_sdk
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.20"
+VERSION="10.21"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -119,6 +119,37 @@ def remember_email(email,enabled):
         finally:tmp.unlink(missing_ok=True)
     except OSError:pass
     except Exception:pass
+
+def saved_password(email,path=None):
+    """Read only this Windows user's DPAPI-protected credential for the matching email."""
+    p=path if path is not None else ROOT/"login-password.dpapi"
+    try:
+        if not email or p.stat().st_size>16384:return ""
+        raw=win32crypt.CryptUnprotectData(p.read_bytes(),None,None,None,1)[1]
+        data=json.loads(raw.decode("utf-8"))
+        pw=data.get("password")
+        if data.get("email","").casefold()==email.casefold() and isinstance(pw,str) and 0<len(pw)<=1024:return pw
+    except Exception:pass
+    return ""
+
+def store_password(email,password,enabled,path=None):
+    """Explicit opt-in only; never persist plaintext, never use machine-wide DPAPI."""
+    p=path if path is not None else ROOT/"login-password.dpapi"
+    tmp=None
+    try:
+        if not enabled:
+            p.unlink(missing_ok=True);return True
+        if not email or not password or len(password)>1024:return False
+        p.parent.mkdir(parents=True,exist_ok=True)
+        tmp=p.with_name(p.name+"."+uuid.uuid4().hex+".tmp")
+        data=json.dumps({"email":email,"password":password},ensure_ascii=False).encode("utf-8")
+        encrypted=win32crypt.CryptProtectData(data,"JAPZ saved customer login",None,None,None,1)
+        tmp.write_bytes(encrypted);os.replace(tmp,p);return True
+    except Exception:return False
+    finally:
+        if tmp is not None:
+            try:tmp.unlink(missing_ok=True)
+            except OSError:pass
 
 def keep_awake(enabled):
     try:return bool(ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if enabled else 0x80000000))
@@ -527,7 +558,7 @@ def auth_error(error):
     return "Secure connection failed or request rejected. Check your details and internet."
 class Login:
     def __init__(self,root,smoke=False):
-        self.root=root;self.smoke=smoke;self.busy=False;self.events=queue.Queue();self.session=None;self.dashboard=None;self.mode="login";self.email="" if smoke else read_remembered_email();self.remember=bool(self.email);self.auth_images=None
+        self.root=root;self.smoke=smoke;self.busy=False;self.events=queue.Queue();self.session=None;self.dashboard=None;self.mode="login";self.email="" if smoke else read_remembered_email();self.remember=bool(self.email);self.remember_secret=bool(not smoke and saved_password(self.email));self.pending_password=None;self.auth_images=None
         root.title("JAPZ Vision Pro | Account access");root.configure(bg="#0c0d0f");self.compact_geometry()
         root.protocol("WM_DELETE_WINDOW",self.close)
         self.render();self.poll_id=root.after(100,self.poll);self.updater=None if smoke else StartupUpdater(self)
@@ -688,16 +719,35 @@ class Login:
         if mode=="register":field("name","Full name")
         field("email","Email or username",self.email)
         if mode=="reset":field("code","Six-digit security code")
-        if mode in ("login","register","reset"):field("password","New password" if mode=="reset" else "Password",secret=True)
+        if mode in ("login","register","reset"):
+            prefill=saved_password(self.email) if mode=="login" and self.remember_secret and not self.smoke else ""
+            field("password","New password" if mode=="reset" else "Password",value=prefill,secret=True)
         if mode in ("register","reset"):field("password_confirm","Confirm password",secret=True)
         if mode=="login":
             line=tk.Frame(form,bg=surface);line.pack(fill="x",pady=(3,0))
             self.remember_var=tk.BooleanVar(value=self.remember)
+            self.secret_var=tk.BooleanVar(value=self.remember_secret)
+            def clear_secret():
+                self.remember_secret=False;self.secret_var.set(False);self.pending_password=None
+                if not self.smoke and not store_password("","",False):
+                    self.status.config(text="Could not remove saved password. Check Windows profile permissions.")
             def set_remember():
                 self.remember=self.remember_var.get()
-                if not self.remember and not self.smoke:remember_email("",False)
-            tk.Checkbutton(line,text="Remember email",variable=self.remember_var,command=set_remember,bg=surface,fg=WHITE,activebackground=surface,activeforeground=WHITE,selectcolor="#28231a",font=("Segoe UI",9),borderwidth=0).pack(side="left")
+                if not self.remember:
+                    clear_secret()
+                    if not self.smoke:remember_email("",False)
+            def set_secret():
+                self.remember_secret=self.secret_var.get()
+                if self.remember_secret:
+                    self.remember=True;self.remember_var.set(True)
+                else:clear_secret()
+            self.remember_check=tk.Checkbutton(line,text="Remember username",variable=self.remember_var,command=set_remember,bg=surface,fg=WHITE,activebackground=surface,activeforeground=WHITE,selectcolor="#28231a",font=("Segoe UI",9),borderwidth=0)
+            self.remember_check.pack(side="left")
             link(line,"Forgot password?",lambda:self.switch("forgot"),"right")
+            save_line=tk.Frame(form,bg=surface);save_line.pack(fill="x")
+            self.secret_check=tk.Checkbutton(save_line,text="Remember password",variable=self.secret_var,command=set_secret,bg=surface,fg=WHITE,activebackground=surface,activeforeground=WHITE,selectcolor="#28231a",font=("Segoe UI",9),borderwidth=0)
+            self.secret_check.pack(side="left")
+            tk.Label(save_line,text="Encrypted on this PC",bg=surface,fg=MUTED,font=("Segoe UI",8)).pack(side="right")
         self.status=tk.Label(form,text="",fg=gold,bg=surface,wraplength=400,justify="left",font=("Segoe UI",9));self.status.pack(fill="x",pady=(1,2))
         self.submit=ttk.Button(form,text={"login":"⇥  Sign in","forgot":"Send OTP","reset":"Verify and reset","register":"Create account","resend":"Send verification email"}[mode],style="Auth.TButton",command=self.perform);self.submit.pack(fill="x")
         links=tk.Frame(form,bg=surface);links.pack(pady=(6,1))
@@ -770,7 +820,9 @@ class Login:
         if mode in ("register","reset") and (not 12<=len(pw)<=128 or pw!=data.get("password_confirm")):self.status.config(text="Enter matching passwords of 12–128 characters.");return
         if mode=="reset" and not re.fullmatch(r"[0-9]{6}",data.get("code","")):self.status.config(text="Enter the six-digit code.");return
         if mode=="register" and not data.get("name"):self.status.config(text="Enter your name.");return
+        self.pending_password=pw if mode=="login" and self.remember_secret else None
         self.busy=True;self.submit.config(state="disabled");self.status.config(text="Connecting securely…")
+        if mode=="login":self.secret_check.config(state="disabled");self.remember_check.config(state="disabled")
         for key in ("password","password_confirm","code"):
             if key in self.fields:self.fields[key].delete(0,"end")
         def worker():
@@ -786,11 +838,21 @@ class Login:
     def poll(self):
         try:
             mode,result,error=self.events.get_nowait();self.busy=False
-            if error:self.submit.configure(state="normal");self.status.configure(text=error)
+            pending=self.pending_password;self.pending_password=None
+            if error:
+                self.submit.configure(state="normal");self.status.configure(text=error)
+                if mode=="login":self.secret_check.config(state="normal");self.remember_check.config(state="normal")
             elif mode=="login":
-                if not self.smoke:remember_email(self.email,self.remember)
+                if not self.smoke:
+                    remember_email(self.email,self.remember)
+                    if not store_password(self.email,pending or "",bool(self.remember_secret and pending)):
+                        self.remember_secret=False
+                        messagebox.showwarning("Saved login","Sign in succeeded, but Windows could not save or remove the remembered password. Check profile permissions.",parent=self.root)
                 self.open_dashboard(result)
             else:
+                if mode=="reset":
+                    self.remember_secret=False
+                    if not self.smoke and not store_password("","",False):messagebox.showwarning("Saved login","Password reset succeeded, but Windows could not remove the old saved password.",parent=self.root)
                 self.mode="reset" if mode=="forgot" else "login";self.render()
                 self.status.configure(text=str(result.get("message","Request accepted. Check your email."))[:300])
         except queue.Empty:pass
@@ -1532,6 +1594,17 @@ if __name__=="__main__":
             assert login.panel_photo is not None
             if "password" in fields:assert login.fields["password"].cget("show")=="•"
         assert login.fields["email"].get()==""
+        assert not login.secret_var.get() and login.fields["password"].get()==""
+        login.secret_check.invoke();assert login.secret_var.get() and login.remember_var.get()
+        login.remember_check.invoke();assert not login.secret_var.get()
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p=Path(tmpdir)/"test.dpapi";sample="Test-only!Password-123"
+            assert store_password("test@example.invalid",sample,True,p)
+            assert sample.encode() not in p.read_bytes()
+            assert saved_password("TEST@example.invalid",p)==sample
+            assert saved_password("other@example.invalid",p)==""
+            assert store_password("","",False,p) and not p.exists()
         try:Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"admin","enabled":1}});raise AssertionError("Admin accepted")
         except ValueError:pass
         session=Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"customer","enabled":1}})
@@ -1542,7 +1615,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.20")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.21")==version_tuple(VERSION)
         info=hik_sdk.DeviceInfo();info.analog=4;info.ip_low=16;assert hik_sdk.channel_counts(info)==(4,16)
         assert checksum_from_text("\ufeff"+ "a"*64+"  "+UPDATE_ASSET)=="a"*64
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
