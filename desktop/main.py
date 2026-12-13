@@ -31,9 +31,9 @@ def brand_label(parent,size,background):
 class LoginHero(tk.Canvas):
     """Responsive decorative security-room artwork; never displays fabricated live status."""
     def __init__(self,parent):
-        super().__init__(parent,bg="#090909",highlightthickness=0)
+        super().__init__(parent,bg="#090909",highlightthickness=0,width=640,height=600)
         self.source=Image.open(Path(__file__).resolve().parent/"japz_brand.webp").convert("RGBA")
-        self.pending=None;self.bind("<Configure>",self.resize)
+        self.pending=None;self.bind("<Configure>",self.resize);self.bind("<Map>",self.resize)
     def resize(self,event):
         if self.pending is not None:self.after_cancel(self.pending)
         self.pending=self.after(70,self.paint)
@@ -806,10 +806,10 @@ if __name__=="__main__":
         sys.exit(0)
     root=tk.Tk()
     if "--smoke-test" in sys.argv:
-        login=Login(root,smoke=True);root.update_idletasks();assert login.dashboard is None
-        login.hero.paint();assert login.hero.photo.width()>400
+        login=Login(root,smoke=True);root.update();assert login.dashboard is None
+        root.update_idletasks();login.hero.paint();assert login.hero.winfo_width()>400;assert login.hero.photo.width()==login.hero.winfo_width()
         assert 350<=login.login_card.winfo_width()<=460
-        root.geometry("1600x900");root.update_idletasks();login.hero.paint();assert login.login_card.winfo_width()<=460
+        root.geometry("1600x900");root.update();root.update_idletasks();login.hero.paint();assert login.login_card.winfo_width()<=460
         login.switch("forgot");login.switch("login")
         try:Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"admin","enabled":1}});raise AssertionError("Admin accepted")
         except ValueError:pass
