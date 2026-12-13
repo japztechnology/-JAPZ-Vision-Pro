@@ -47,8 +47,45 @@ final class Onvif {
     String replay(Entry e) throws Exception {return authenticated(first(call(service(REPLAY),REPLAY,"GetReplayUri","<m:StreamSetup>"+SETUP+"</m:StreamSetup><m:RecordingToken>"+esc(e.token)+"</m:RecordingToken>"),"Uri"));}
     String authenticated(String raw) throws Exception {Uri u=Uri.parse(raw);if(!"rtsp".equalsIgnoreCase(u.getScheme())||u.getHost()==null||!u.getHost().equalsIgnoreCase(endpoint.getHost())||u.getUserInfo()!=null||u.getFragment()!=null)throw new IOException("Recorder returned unsupported stream address or different host.");return user.isEmpty()?u.toString():u.buildUpon().encodedAuthority(Uri.encode(user)+":"+Uri.encode(pass)+"@"+u.getEncodedAuthority()).build().toString();}
     void nudge(String token,float x,float y,float z) throws Exception {String translation=z!=0?"<tt:Zoom x='"+z+"'/>":"<tt:PanTilt x='"+x+"' y='"+y+"'/>";call(service(PTZ),PTZ,"RelativeMove","<m:ProfileToken>"+esc(token)+"</m:ProfileToken><m:Translation>"+translation+"</m:Translation>");}
-    static List<String> discover() throws Exception {
-        String msg="<s:Envelope xmlns:s='http://www.w3.org/2003/05/soap-envelope' xmlns:a='http://schemas.xmlsoap.org/ws/2004/08/addressing' xmlns:d='http://schemas.xmlsoap.org/ws/2005/04/discovery' xmlns:dn='http://www.onvif.org/ver10/network/wsdl'><s:Header><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID><a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To><a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action></s:Header><s:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></s:Body></s:Envelope>";
-        Set<String> result=new LinkedHashSet<>();byte[] data=msg.getBytes(StandardCharsets.UTF_8);try(MulticastSocket socket=new MulticastSocket()){socket.setTimeToLive(1);socket.setSoTimeout(500);DatagramPacket probe=new DatagramPacket(data,data.length,InetAddress.getByName("239.255.255.250"),3702);socket.send(probe);socket.send(probe);long deadline=android.os.SystemClock.elapsedRealtime()+4500;while(android.os.SystemClock.elapsedRealtime()<deadline&&result.size()<64){byte[] buf=new byte[32768];DatagramPacket response=new DatagramPacket(buf,buf.length);try{socket.receive(response);Document d=parse(Arrays.copyOf(buf,response.getLength()));NodeList l=nodes(d,"XAddrs");for(int i=0;i<l.getLength();i++)for(String a:l.item(i).getTextContent().trim().split("\\s+")){try{URL u=new URL(a);if(Arrays.asList("http","https").contains(u.getProtocol())&&u.getUserInfo()==null&&u.getRef()==null)result.add(a);}catch(Exception ignored){}}}catch(SocketTimeoutException ignored){}catch(Exception ignored){}}}return new ArrayList<>(result);
+    static boolean privateIp(String ip) {
+        if(ip==null||!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
+        String[] parts=ip.split("\\.");int[] n=new int[4];
+        for(int i=0;i<4;i++){n[i]=Integer.parseInt(parts[i]);if(n[i]>255)return false;}
+        return n[0]==10||(n[0]==172&&n[1]>=16&&n[1]<=31)||(n[0]==192&&n[1]==168)||(n[0]==169&&n[1]==254);
     }
+    static List<Integer> reachablePorts(String ip)throws Exception {
+        if(!privateIp(ip))throw new IOException("Enter a private IPv4 address of your own NVR or camera.");
+        List<Integer> ports=new ArrayList<>();
+        for(int port:new int[]{80,443,554,8554,8000,37777}){
+            try(Socket socket=new Socket()){socket.connect(new InetSocketAddress(ip,port),900);ports.add(port);}catch(IOException ignored){}
+        }
+        return ports;
+    }
+    static byte[] discoveryProbe(String kind){
+        String msg="<s:Envelope xmlns:s='http://www.w3.org/2003/05/soap-envelope' xmlns:a='http://schemas.xmlsoap.org/ws/2004/08/addressing' xmlns:d='http://schemas.xmlsoap.org/ws/2005/04/discovery' xmlns:dn='http://www.onvif.org/ver10/network/wsdl' xmlns:tds='http://www.onvif.org/ver10/device/wsdl'><s:Header><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID><a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To><a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action></s:Header><s:Body><d:Probe>"+(kind.isEmpty()?"":"<d:Types>"+kind+"</d:Types>")+"</d:Probe></s:Body></s:Envelope>";
+        return msg.getBytes(StandardCharsets.UTF_8);
+    }
+    static List<String> discover(android.net.Network network) throws Exception {
+        Set<String> result=new LinkedHashSet<>();
+        try(MulticastSocket socket=new MulticastSocket()){
+            if(network!=null)network.bindSocket(socket);
+            socket.setTimeToLive(1);socket.setSoTimeout(500);
+            for(String kind:new String[]{"dn:NetworkVideoTransmitter","tds:Device",""}){
+                byte[] data=discoveryProbe(kind);socket.send(new DatagramPacket(data,data.length,InetAddress.getByName("239.255.255.250"),3702));
+            }
+            long deadline=android.os.SystemClock.elapsedRealtime()+5000;
+            while(android.os.SystemClock.elapsedRealtime()<deadline&&result.size()<64){
+                byte[] buf=new byte[32768];DatagramPacket response=new DatagramPacket(buf,buf.length);
+                try{
+                    socket.receive(response);String peer=response.getAddress().getHostAddress();if(!privateIp(peer))continue;
+                    Document d=parse(Arrays.copyOf(buf,response.getLength()));NodeList l=nodes(d,"XAddrs");
+                    for(int i=0;i<l.getLength()&&result.size()<64;i++)for(String a:l.item(i).getTextContent().trim().split("\\s+")){
+                        try{URL u=new URL(a);if(Arrays.asList("http","https").contains(u.getProtocol())&&peer.equals(u.getHost())&&u.getUserInfo()==null&&u.getRef()==null)result.add(a);}catch(Exception ignored){}
+                    }
+                }catch(SocketTimeoutException ignored){}catch(Exception ignored){}
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
 }
