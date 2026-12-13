@@ -19,7 +19,8 @@ jobs:
         run: python -c "from pathlib import Path; import hashlib; assert hashlib.sha256(Path('desktop/japz_approved_hero.webp').read_bytes()).hexdigest()=='6a453190ef4b527342a24c09ae7c0723e33ee985f18fdef79f8b6b031a4f8bf3'"
       - name: Validate and smoke test interface
         run: |
-          python -m py_compile desktop/main.py
+          python -m py_compile desktop/main.py desktop/onvif_local.py
+          python -m unittest discover -s desktop -p 'test_onvif*.py'
           python desktop/main.py --smoke-test
       - name: Create Windows icon from original JAPZ logo
         run: python -c "from PIL import Image, ImageOps; im=Image.open('desktop/japz_brand.webp').convert('RGBA'); ImageOps.pad(im,(256,256),color=(0,0,0,0)).save('desktop/japz_brand.ico',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
@@ -35,7 +36,7 @@ jobs:
           "$hash  JAPZ-Vision-Pro-Windows.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-Windows-10.10
+          name: JAPZ-Vision-Pro-Windows-10.11
           path: |
             dist/JAPZ-Vision-Pro-Windows.exe
             dist/SHA256SUMS.txt
@@ -48,7 +49,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: JAPZ-Vision-Pro-Windows-10.10
+          name: JAPZ-Vision-Pro-Windows-10.11
           path: release
       - name: Publish separate Windows release
         env:
@@ -56,7 +57,7 @@ jobs:
         run: |
           cd release
           sha256sum -c SHA256SUMS.txt
-          gh release create windows-v10.10 JAPZ-Vision-Pro-Windows.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro Windows 10.10" --latest=false --notes "Portable Windows-only executable. Mandatory JAPZ customer account login, OTP password recovery, account-scoped encrypted camera library, 1/4/9/16/25/36/64-channel layouts, stream quality selection, automatic reconnect, saved layouts, camera rotation, connection history and opt-in Windows sleep prevention. Playback and snapshots. Startup Windows-only update checks, five-minute rechecks, checksum-verified update to canonical installed EXE, independent updater launch, and local diagnostic log. User confirmation required. Actual approved cinematic artwork, responsive live sign-in form, gradient gold button, opt-in remembered email protected by Windows DPAPI (no password storage), and grouped live monitoring dashboard, camera inspector, actual stream status, branded desktop confirmation. Optional per-user desktop setup with original JAPZ icon and stable update location. Online backend required. Unsigned EXE; physical camera and Windows user acceptance testing remain pending. Android releases unchanged."
+          gh release create windows-v10.11 JAPZ-Vision-Pro-Windows.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JAPZ Vision Pro Windows 10.11" --latest=false --notes "Portable Windows-only executable. Mandatory JAPZ customer account login, OTP password recovery, account-scoped encrypted camera library, 1/4/9/16/25/36/64-channel layouts, stream quality selection, automatic reconnect, saved layouts, camera rotation, connection history and opt-in Windows sleep prevention. Playback and snapshots. Startup Windows-only update checks, five-minute rechecks, checksum-verified update to canonical installed EXE, independent updater launch, and local diagnostic log. User confirmation required. Actual approved cinematic artwork, responsive live sign-in form, gradient gold button, opt-in remembered email protected by Windows DPAPI (no password storage), local ONVIF device discovery, authenticated Media1 profile selection and live preview, manual IP/RTSP fallback, subtle login animation, and grouped live monitoring dashboard, camera inspector, actual stream status, branded desktop confirmation. Optional per-user desktop setup with original JAPZ icon and stable update location. Online backend required. Unsigned EXE; physical camera and Windows user acceptance testing remain pending. Android releases unchanged."
       - name: Publish Windows update manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           digest=$(awk 'NR==1{print $1}' release/SHA256SUMS.txt)
-          jq -n --arg tag "windows-v10.10" --arg digest "$digest" '{tag:$tag,asset:"JAPZ-Vision-Pro-Windows.exe",sha256:$digest}' > windows-update.json
+          jq -n --arg tag "windows-v10.11" --arg digest "$digest" '{tag:$tag,asset:"JAPZ-Vision-Pro-Windows.exe",sha256:$digest}' > windows-update.json
           content=$(base64 -w0 windows-update.json)
           old=$(gh api "repos/$GITHUB_REPOSITORY/contents/windows-update.json?ref=windows-update-channel" --jq .sha)
-          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/windows-update.json" -f message="Publish verified Windows 10.10 update feed" -f branch=windows-update-channel -f sha="$old" -f content="$content"
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/windows-update.json" -f message="Publish verified Windows 10.11 update feed" -f branch=windows-update-channel -f sha="$old" -f content="$content"

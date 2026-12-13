@@ -14,11 +14,12 @@ from tkinter import ttk, messagebox, filedialog
 import cv2
 from PIL import Image, ImageTk, ImageDraw, ImageFilter, ImageOps
 import win32crypt
+import onvif_local
 
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.10"
+VERSION="10.11"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -33,7 +34,11 @@ class LoginHero(tk.Canvas):
     def __init__(self,parent):
         super().__init__(parent,bg="#090909",highlightthickness=0,width=640,height=600)
         self.source=Image.open(Path(__file__).resolve().parent/"japz_approved_hero.webp").convert("RGB")
-        self.pending=None;self.bind("<Configure>",self.resize);self.bind("<Map>",self.resize)
+        self.pending=None;self.animation_id=None;self.phase=0;self.bind("<Configure>",self.resize);self.bind("<Map>",self.resize)
+        self.animate_enabled=True
+        try:
+            enabled=ctypes.c_int();self.animate_enabled=bool(ctypes.windll.user32.SystemParametersInfoW(0x1042,0,ctypes.byref(enabled),0) and enabled.value)
+        except Exception:pass
     def resize(self,event):
         if self.pending is not None:self.after_cancel(self.pending)
         self.pending=self.after(75,self.paint)
@@ -46,7 +51,18 @@ class LoginHero(tk.Canvas):
         art=ImageOps.pad(self.source,(width,height),method=Image.Resampling.LANCZOS,color="#090909",centering=(.5,.5))
         self.photo=ImageTk.PhotoImage(art,master=self)
         self.create_image(0,0,anchor="nw",image=self.photo)
+        if self.animate_enabled and self.animation_id is None:self.animation_id=self.after(100,self.animate)
+    def animate(self):
+        self.animation_id=None
+        if not self.winfo_ismapped():return
+        import math
+        self.phase+=.13;self.delete("accent");w=self.winfo_width();h=self.winfo_height();v=int(120+65*(1+math.sin(self.phase)))
+        self.create_line(w*.28,h*.985,w*.92,h*.985,fill="#%02x%02x26"%(v,int(v*.68)),width=2,tags="accent")
+        self.animation_id=self.after(100,self.animate)
     def destroy(self):
+        if self.animation_id is not None:
+            try:self.after_cancel(self.animation_id)
+            except tk.TclError:pass
         if self.pending is not None:
             try:self.after_cancel(self.pending)
             except tk.TclError:pass
@@ -654,12 +670,147 @@ class Login:
         try:self.root.after_cancel(self.poll_id)
         except tk.TclError:pass
         self.root.destroy()
+class DiscoveryWizard:
+    def __init__(self,app):
+        self.app=app;self.closed=False;self.busy=False;self.cancel=threading.Event();self.events=queue.Queue();self.found=[];self.rows=[];self.preview=None;self.preview_index=None;self.verified=set();self.job=None
+        self.win=tk.Toplevel(app.root);self.win.title("JAPZ Vision Pro | Add camera");self.win.geometry("1000x700");self.win.minsize(850,620);self.win.configure(bg=BG);self.win.transient(app.root);self.win.grab_set();self.win.protocol("WM_DELETE_WINDOW",self.close)
+        top=tk.Frame(self.win,bg=PANEL);top.pack(fill="x",padx=12,pady=12);brand_label(top,48,PANEL).pack(side="left",padx=10,pady=8)
+        tk.Label(top,text="Discover & connect cameras",bg=PANEL,fg=GOLD,font=("Segoe UI",20,"bold")).pack(side="left")
+        tk.Label(self.win,text="01  Discover     →     02  Authenticate     →     03  Preview & add",bg=BG,fg=GOLD,font=("Segoe UI",12,"bold")).pack(pady=(0,10))
+        self.content=tk.Frame(self.win,bg=BG);self.content.pack(fill="both",expand=True,padx=16)
+        self.status=tk.Label(self.win,bg=PANEL,fg=WHITE,anchor="w",wraplength=830,justify="left",padx=12,pady=8);self.status.pack(fill="x",padx=16,pady=(8,0))
+        self.progress=ttk.Progressbar(self.win,mode="indeterminate");self.progress.pack(fill="x",padx=16,pady=(4,0))
+        self.buttons=tk.Frame(self.win,bg=BG);self.buttons.pack(fill="x",padx=16,pady=12)
+        self.show_scan();self.timer=self.win.after(100,self.poll)
+    def clear(self):
+        self.stop_preview()
+        for frame in (self.content,self.buttons):
+            for c in frame.winfo_children():c.destroy()
+    def action(self,label,fn,primary=False,side="right"):
+        b=ttk.Button(self.buttons,text=label,command=fn,style="Gold.TButton" if primary else "TButton");b.pack(side=side,padx=4);return b
+    def show_scan(self):
+        self.clear()
+        tk.Label(self.content,text="Find NVRs, DVRs and IP cameras on your local network",bg=BG,fg=WHITE,font=("Segoe UI",15,"bold")).pack(anchor="w",pady=8)
+        tk.Label(self.content,text="ONVIF discovery only. Enable ONVIF on your recorder or camera first. No passwords are tested during scanning.",bg=BG,fg=MUTED,wraplength=800,justify="left").pack(anchor="w",pady=(0,8))
+        self.tree=ttk.Treeview(self.content,columns=("name","ip","port","hardware"),show="headings",selectmode="browse")
+        for key,title,width in [("name","Device name",240),("ip","IP address",140),("port","ONVIF port",100),("hardware","Hardware / model",220)]:
+            self.tree.heading(key,text=title);self.tree.column(key,width=width)
+        self.tree.pack(fill="both",expand=True);self.tree.bind("<Double-Button-1>",lambda _:self.connect_selected())
+        for k,d in enumerate(self.found):self.tree.insert("","end",iid=str(k),values=(d["name"],d["ip"],urlsplit(d["endpoint"]).port or (443 if d["endpoint"].startswith("https:") else 80),d["hardware"]))
+        self.action("Cancel",self.close,side="left");self.action("Manual RTSP",self.manual,side="left");self.action("Manual IP",lambda:self.credentials(None),side="left")
+        self.action("Connect selected",self.connect_selected,True);self.action("Scan network",self.scan)
+        self.status.config(text="Click Scan network to discover ONVIF-enabled devices.")
+    def scan(self):
+        if self.busy:return
+        self.busy=True;self.status.config(text="Scanning local network for ONVIF devices…");self.progress.start(14)
+        def work():
+            try:self.events.put(("scan",onvif_local.discover(self.cancel)))
+            except Exception:self.events.put(("error","Network discovery failed. Check your local network and Windows firewall."))
+        threading.Thread(target=work,daemon=True).start()
+    def manual(self):
+        if self.busy:return
+        self.close();self.app.edit(manual=True)
+    def connect_selected(self):
+        if self.busy:return
+        selected=self.tree.selection()
+        if not selected:self.status.config(text="Select a discovered device first.");return
+        self.credentials(self.found[int(selected[0])])
+    def credentials(self,device):
+        if self.busy:return
+        self.clear();self.device=device
+        tk.Label(self.content,text="Connect to your device",bg=BG,fg=WHITE,font=("Segoe UI",18,"bold")).pack(anchor="w",pady=10)
+        tk.Label(self.content,text="Enter the camera or recorder's own login, not your JAPZ account. Credentials stay in this PC's encrypted device library when saved. Local HTTP/RTSP may be unencrypted on the network.",bg=BG,fg=MUTED,wraplength=800,justify="left").pack(anchor="w",pady=8)
+        self.entries={}
+        for key,label,initial in [("ip","Local IPv4 address",device["ip"] if device else ""),("port","ONVIF port",str(urlsplit(device["endpoint"]).port or (443 if device["endpoint"].startswith("https:") else 80)) if device else "80"),("username","Device username",""),("password","Device password","")]:
+            tk.Label(self.content,text=label,bg=BG,fg=GOLD,font=("Segoe UI",11)).pack(anchor="w",pady=(7,2))
+            line=tk.Frame(self.content,bg=PANEL);line.pack(fill="x")
+            e=tk.Entry(line,bg=PANEL,fg=WHITE,insertbackground=WHITE,font=("Segoe UI",13),show="*" if key=="password" else "");e.pack(side="left",fill="x",expand=True,ipady=8,padx=8);e.insert(0,initial);self.entries[key]=e
+            if key in ("ip","port") and device:e.config(state="readonly",readonlybackground=PANEL)
+            if key=="password":
+                ttk.Button(line,text="Show / hide",command=lambda e=e:e.config(show="" if e.cget("show") else "*")).pack(side="right",padx=5)
+        self.action("Back",self.show_scan,side="left");self.action("Connect & load channels",self.load_channels,True);self.status.config(text="Device authentication is required before loading profiles.")
+    def load_channels(self):
+        if self.busy:return
+        data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
+        try:port=int(data["port"]);assert 1<=port<=65535
+        except Exception:self.status.config(text="Enter a valid ONVIF port.");return
+        if not ip or not data["username"].strip() or not data["password"]:self.status.config(text="Enter a local IPv4 address, username and password.");return
+        device=self.device or {"ip":ip,"endpoint":"http://"+ip+":"+str(port)+"/onvif/device_service","name":"ONVIF device"}
+        self.busy=True;self.progress.start(14);self.status.config(text="Authenticating and reading ONVIF media profiles…")
+        self.entries["password"].delete(0,"end")
+        def work():
+            try:self.events.put(("channels",onvif_local.profiles(device,data["username"].strip(),data["password"],self.cancel)))
+            except Exception:self.events.put(("error","Cannot load channels. Verify the device login, ONVIF permission, service port and device clock. Media1 support is required."))
+        threading.Thread(target=work,daemon=True).start()
+    def channels(self):
+        self.clear()
+        tk.Label(self.content,text="Preview and select channels",bg=BG,fg=WHITE,font=("Segoe UI",18,"bold")).pack(anchor="w",pady=(0,8))
+        body=tk.Frame(self.content,bg=BG);body.pack(fill="both",expand=True)
+        self.channels_tree=ttk.Treeview(body,columns=("name","resolution","source"),show="headings",selectmode="extended")
+        for key,title,width in [("name","Profile / channel",160),("resolution","Resolution",90),("source","Source",95)]:self.channels_tree.heading(key,text=title);self.channels_tree.column(key,width=width)
+        self.channels_tree.pack(side="left",fill="both",expand=True,padx=(0,10))
+        for i,row in enumerate(self.rows):self.channels_tree.insert("","end",iid=str(i),values=(row["name"],row["resolution"],row["source"][:36]))
+        self.preview_box=tk.Frame(body,bg="#101113",width=420);self.preview_box.pack(side="right",fill="both",expand=True);self.preview_box.pack_propagate(False)
+        self.preview_label=tk.Label(self.preview_box,text="Select one profile and click Preview",bg="#101113",fg=WHITE,wraplength=320);self.preview_label.pack(fill="both",expand=True)
+        self.preview_status=tk.Label(self.preview_box,text="",bg=PANEL,fg=GOLD);self.preview_status.pack(fill="x")
+        self.channels_tree.bind("<Double-Button-1>",lambda _:self.start_preview())
+        self.action("Back",self.show_scan,side="left");self.action("Select all",lambda:self.channels_tree.selection_set(self.channels_tree.get_children()),side="left");self.action("Preview",self.start_preview);self.action("Add selected",self.add,True)
+        self.status.config(text="Select one or more profiles (Ctrl/Shift). Preview at least one live stream before adding. Profiles can represent different qualities of the same camera.")
+    def start_preview(self):
+        selected=self.channels_tree.selection()
+        if not selected:self.status.config(text="Select a channel to preview.");return
+        self.stop_preview();self.preview_index=int(selected[0]);self.preview=Stream(self.rows[self.preview_index]["url"],(640,360));self.preview_status.config(text="Connecting…")
+    def stop_preview(self):
+        if self.preview:self.preview.stop.set();self.preview=None
+    def add(self):
+        selected=[int(x) for x in self.channels_tree.selection()]
+        if not selected:self.status.config(text="Select the channels to add.");return
+        if not self.verified:self.status.config(text="Preview a live stream before adding.");return
+        if not set(selected).issubset(self.verified):
+            if not messagebox.askyesno("Add channels","Some selected profiles have not been individually previewed. Add them anyway?",parent=self.win):return
+        old=self.app.devices.copy();seen={d["url"] for d in old};added=0
+        for i in selected:
+            row=self.rows[i]
+            if row["url"] in seen:continue
+            self.app.devices.append({k:v for k,v in row.items() if k not in ("resolution",)});seen.add(row["url"]);added+=1
+        if not added:self.status.config(text="Selected profiles are already saved.");return
+        if self.app.persist(old):
+            self.close();self.app.refresh();self.app.start_grid()
+            messagebox.showinfo("Devices added",str(added)+" camera profiles saved securely.",parent=self.app.root)
+    def poll(self):
+        if self.closed:return
+        try:
+            kind,result=self.events.get_nowait();self.busy=False;self.progress.stop()
+            if kind=="scan":
+                self.found=result;self.show_scan();self.status.config(text=str(len(result))+" ONVIF device(s) discovered." if result else "No response. Check ONVIF, VLAN and firewall, or use Manual IP.")
+            elif kind=="channels":
+                self.rows=result;self.verified=set()
+                if self.rows:self.channels()
+                else:self.status.config(text="No supported RTSP profiles returned. Use Manual RTSP if needed.")
+            else:self.status.config(text=result)
+        except queue.Empty:pass
+        if self.preview:
+            self.preview_status.config(text=self.preview.status)
+            try:
+                frame=self.preview.frames.get_nowait()
+                if self.preview.status=="Live":
+                    self.verified.add(self.preview_index);im=Image.fromarray(frame);im.thumbnail((max(1,self.preview_label.winfo_width()),max(1,self.preview_label.winfo_height())));photo=ImageTk.PhotoImage(im,master=self.win);self.preview_label.config(image=photo,text="");self.preview_label.image=photo
+            except queue.Empty:pass
+            if self.preview.status!="Live":self.preview_label.config(image="",text=self.preview.status);self.preview_label.image=None
+        self.timer=self.win.after(100,self.poll)
+    def close(self):
+        if self.closed:return
+        self.closed=True;self.cancel.set();self.stop_preview()
+        try:self.win.after_cancel(self.timer)
+        except (tk.TclError,AttributeError):pass
+        self.win.destroy();self.rows=[];self.found=[];self.app.discovery=None
+
 class App:
     def __init__(self,root,smoke=False,session=None,on_logout=None,updater=None):
         if not smoke and session is None:raise ValueError("Customer authentication required")
         self.root=root;self.session=session;self.on_logout=on_logout;self.updater=updater;self.closed=False;self.smoke=smoke;self.auth_events=queue.Queue();self.auth_checking=False;self.next_auth=time.monotonic()+45;self.store=session.store if session else STORE
         root.title("JAPZ Vision Pro | Windows "+VERSION);root.geometry("1480x860");root.minsize(1120,680);root.configure(bg=BG)
-        self.devices=[];self.storage_ok=True
+        self.devices=[];self.storage_ok=True;self.discovery=None
         if not smoke:
             try:
                 if not self.store.exists() and STORE.exists():
@@ -771,8 +922,11 @@ class App:
     def persist(self,old):
         try: save(self.devices,self.store);return True
         except Exception: self.devices=old;messagebox.showerror("Save failed","Secure storage unavailable.");return False
-    def edit(self,index=None):
+    def edit(self,index=None,manual=False):
         if not self.storage_ok: return
+        if index is None and not manual:
+            if self.discovery and not self.discovery.closed:self.discovery.win.lift();return
+            self.discovery=DiscoveryWizard(self);return
         old=self.devices[index] if index is not None else {}
         win=tk.Toplevel(self.root);win.title("Camera connection");win.configure(bg=PANEL);win.transient(self.root);win.grab_set();win.geometry("550x410");win.minsize(480,390)
         fields={}
@@ -981,6 +1135,7 @@ class App:
     def close(self,reason=""):
         if self.closed:return
         self.closed=True
+        if self.discovery:self.discovery.close()
         if not self.smoke:keep_awake(False)
         self.stop()
         for aid in (self.tick_id,self.update_id):
@@ -1017,7 +1172,11 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.10")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.11")==version_tuple(VERSION)
+        assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
+        assert onvif_local.local_ip("8.8.8.8") is None
+        assert onvif_local.stream_url("rtsp://192.168.1.20:554/live","192.168.1.20","user","p@ss").endswith("user:p%40ss@192.168.1.20:554/live")
+        app.edit();root.update_idletasks();assert app.discovery is not None;app.discovery.credentials(None);root.update_idletasks();app.discovery.close()
         assert manifest_candidate({"tag":"windows-v10.7","asset":UPDATE_ASSET,"sha256":"a"*64})[0]==(10,7,0)
         import tempfile
         with tempfile.TemporaryDirectory() as folder:

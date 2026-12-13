@@ -1,0 +1,122 @@
+"""Local ONVIF discovery and read-only Media1 profile access. No port sweeps."""
+import base64, datetime, hashlib, ipaddress, os, socket, time, uuid
+import urllib.request
+from urllib.parse import urlsplit, urlunsplit, quote, unquote
+from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape
+
+SOAP="http://www.w3.org/2003/05/soap-envelope"
+DEVICE="http://www.onvif.org/ver10/device/wsdl"
+MEDIA="http://www.onvif.org/ver10/media/wsdl"
+SCHEMA="http://www.onvif.org/ver10/schema"
+WSSE="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
+WSU="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
+TOKEN_BASE="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0"
+MAX_XML=2*1024*1024
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+def local_ip(value):
+    try:
+        ip=ipaddress.IPv4Address(value)
+        return str(ip) if (ip.is_private or ip.is_link_local) and not (ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_reserved) else None
+    except ValueError:return None
+def safe_endpoint(value,ip):
+    u=urlsplit(value)
+    if u.scheme not in ("http","https") or u.hostname!=ip or not local_ip(ip) or u.username is not None or u.password is not None or u.fragment or not u.path or not (1<=(u.port or (443 if u.scheme=="https" else 80))<=65535):
+        raise ValueError("Endpoint must be on the selected local device.")
+    return value
+def parse_xml(raw):
+    if len(raw)>MAX_XML or b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():raise ValueError("Invalid XML response")
+    return ET.fromstring(raw)
+def first(root,name):
+    for node in root.iter():
+        if node.tag.rsplit("}",1)[-1]==name:return node
+    return None
+def value(root,name,default=""):
+    node=first(root,name)
+    return (node.text or "").strip() if node is not None else default
+def parse_discovery(raw,source_ip):
+    if not local_ip(source_ip):return []
+    try:root=parse_xml(raw)
+    except Exception:return []
+    results=[]
+    for match in root.iter():
+        if match.tag.rsplit("}",1)[-1]!="ProbeMatch":continue
+        scopes=value(match,"Scopes").split()
+        labels={}
+        for scope in scopes:
+            if scope.startswith("onvif://www.onvif.org/"):
+                bits=scope.split("/",4)
+                if len(bits)==5:labels.setdefault(bits[3],unquote(bits[4])[:100])
+        for endpoint in value(match,"XAddrs").split():
+            try:safe_endpoint(endpoint,source_ip)
+            except Exception:continue
+            results.append({"ip":source_ip,"endpoint":endpoint,"name":labels.get("name") or labels.get("hardware") or "ONVIF device","hardware":labels.get("hardware","Not reported"),"kind":labels.get("type","ONVIF device")})
+            break
+    return results
+def discover(cancel,seconds=5):
+    # Standard multicast discovery only, TTL 1; no password attempts during discovery.
+    message=('<?xml version="1.0" encoding="UTF-8"?>'
+      '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl">'
+      '<s:Header><a:MessageID>urn:uuid:'+str(uuid.uuid4())+'</a:MessageID><a:To s:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To><a:Action s:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action></s:Header>'
+      '<s:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></s:Body></s:Envelope>').encode()
+    found={}
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_UDP) as sock:
+        sock.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_TTL,1);sock.bind(("",0));sock.settimeout(.4)
+        for _ in range(2):sock.sendto(message,("239.255.255.250",3702))
+        deadline=time.monotonic()+seconds
+        while not cancel.is_set() and time.monotonic()<deadline and len(found)<128:
+            try:raw,source=sock.recvfrom(65535)
+            except socket.timeout:continue
+            for d in parse_discovery(raw,source[0]):found.setdefault(d["ip"],d)
+    return sorted(found.values(),key=lambda d:ipaddress.IPv4Address(d["ip"]))
+def soap(endpoint,ip,namespace,action,body,username,password):
+    safe_endpoint(endpoint,ip)
+    nonce=os.urandom(20);created=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    digest=base64.b64encode(hashlib.sha1(nonce+created.encode()+password.encode()).digest()).decode()
+    auth=('<wsse:Security s:mustUnderstand="1"><wsse:UsernameToken><wsse:Username>'+escape(username)+'</wsse:Username><wsse:Password Type="'+TOKEN_BASE+'#PasswordDigest">'+digest+'</wsse:Password><wsse:Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">'+base64.b64encode(nonce).decode()+'</wsse:Nonce><wsu:Created>'+created+'</wsu:Created></wsse:UsernameToken></wsse:Security>')
+    raw=('<s:Envelope xmlns:s="'+SOAP+'" xmlns:tds="'+DEVICE+'" xmlns:trt="'+MEDIA+'" xmlns:tt="'+SCHEMA+'" xmlns:wsse="'+WSSE+'" xmlns:wsu="'+WSU+'"><s:Header>'+auth+'</s:Header><s:Body>'+body+'</s:Body></s:Envelope>').encode()
+    manager=urllib.request.HTTPPasswordMgrWithDefaultRealm();manager.add_password(None,endpoint,username,password)
+    # No system proxy or redirect for local camera credentials; HTTP digest if requested.
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),urllib.request.HTTPDigestAuthHandler(manager))
+    req=urllib.request.Request(endpoint,data=raw,headers={"Content-Type":'application/soap+xml; charset=utf-8; action="'+namespace+"/"+action+'"',"User-Agent":"JAPZ Vision Pro"},method="POST")
+    with opener.open(req,timeout=6) as response:result=parse_xml(response.read(MAX_XML+1))
+    if first(result,"Fault") is not None:raise ValueError("Camera rejected ONVIF request")
+    return result
+def stream_url(uri,ip,username,password):
+    u=urlsplit(uri)
+    # Do not follow stream URLs to a different host or accept embedded credentials from a device.
+    if u.scheme!="rtsp" or u.hostname!=ip or u.fragment or u.username is not None or u.password is not None or not u.path or any(c.isspace() for c in uri):raise ValueError("Unsupported stream address")
+    port=u.port or 554
+    if not 1<=port<=65535:raise ValueError("Invalid RTSP port")
+    return urlunsplit(("rtsp",quote(username,safe="")+":"+quote(password,safe="")+"@"+ip+":"+str(port),u.path,u.query,""))
+def profiles(device,username,password,cancel):
+    ip=device["ip"];endpoint=device["endpoint"];safe_endpoint(endpoint,ip)
+    info={}
+    try:
+        root=soap(endpoint,ip,DEVICE,"GetDeviceInformation","<tds:GetDeviceInformation/>",username,password)
+        info={key:value(root,key) for key in ("Manufacturer","Model")}
+    except Exception:pass
+    if cancel.is_set():return []
+    caps=soap(endpoint,ip,DEVICE,"GetCapabilities","<tds:GetCapabilities><tds:Category>Media</tds:Category></tds:GetCapabilities>",username,password)
+    media=first(caps,"Media")
+    if media is None:raise ValueError("ONVIF Media1 is unavailable")
+    addr=value(media,"XAddr");safe_endpoint(addr,ip)
+    result=soap(addr,ip,MEDIA,"GetProfiles","<trt:GetProfiles/>",username,password)
+    rows=[]
+    for p in result.iter():
+        if cancel.is_set() or len(rows)>=64:break
+        if p.tag.rsplit("}",1)[-1]!="Profiles" or not p.attrib.get("token"):continue
+        token=p.attrib["token"]
+        if len(token)>256:continue
+        name=value(p,"Name","Profile "+str(len(rows)+1))[:100]
+        source=value(p,"SourceToken",token)
+        enc=first(p,"VideoEncoderConfiguration")
+        resolution=(value(enc,"Width","?")+" × "+value(enc,"Height","?")) if enc is not None else "Not reported"
+        try:
+            body="<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>"+escape(token)+"</trt:ProfileToken></trt:GetStreamUri>"
+            root=soap(addr,ip,MEDIA,"GetStreamUri",body,username,password)
+            url=stream_url(value(root,"Uri"),ip,username,password)
+        except Exception:continue
+        rows.append({"name":name,"group":device["name"]+" ("+ip+")","url":url,"sub":"","ip":ip,"profile":token,"source":source,"resolution":resolution,"manufacturer":info.get("Manufacturer",""),"model":info.get("Model","")})
+    return rows
