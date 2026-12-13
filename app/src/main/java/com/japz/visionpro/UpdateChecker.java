@@ -28,8 +28,10 @@ final class UpdateChecker {
     static boolean newer(int[] a,int[] b){if(a==null||b==null)return false;for(int i=0;i<3;i++){if(a[i]!=b[i])return a[i]>b[i];}return false;}
     static void settings(android.app.Activity a){SharedPreferences p=a.getSharedPreferences(PREF,0);boolean enabled=p.getBoolean("auto",true);new AlertDialog.Builder(a).setTitle("Application updates").setMessage("Installed version: "+installed(a)+"\nSource: official JAPZ GitHub releases\nAutomatic check: "+(enabled?"On":"Off")+"\nAndroid requires installation confirmation.").setNeutralButton(enabled?"Disable auto":"Enable auto",(x,y)->{p.edit().putBoolean("auto",!enabled).apply();toast(a,!enabled?"Automatic checks enabled":"Automatic checks disabled");}).setNegativeButton("Close",null).setPositiveButton("Check now",(x,y)->check(a,true)).show();}
     static void check(android.app.Activity a,boolean manual){
+        if(manual)foreground=new java.lang.ref.WeakReference<>(a);
         SharedPreferences prefs=a.getSharedPreferences(PREF,0);
         long now=android.os.SystemClock.elapsedRealtime();
+        if((running||downloading)&&manual){toast(a,"Update check or download already running.");return;}
         if(running||downloading||(!manual&&(!prefs.getBoolean("auto",true)||(lastAttempt>0&&now-lastAttempt<60000L))))return;
         running=true;lastAttempt=now;if(manual)toast(a,"Checking official Android releases…");
         new Thread(()->{try{
