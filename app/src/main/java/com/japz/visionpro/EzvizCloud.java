@@ -15,7 +15,11 @@ final class EzvizCloud {
     EzvizCloud(Application app)throws Exception{
         if(!configured())throw new IllegalStateException("Developer configuration required");
         Class<?> type=Class.forName("com.videogo.openapi.EZGlobalSDK");
-        Object ok=type.getMethod("initLib",Application.class,String.class).invoke(null,app,BuildConfig.EZVIZ_APP_KEY);
+        Object ok;
+        // Overseas SDK releases expose either the two-argument init or the legacy
+        // three-argument variant. Only use the fallback if the method is absent.
+        try{ok=type.getMethod("initLib",Application.class,String.class).invoke(null,app,BuildConfig.EZVIZ_APP_KEY);}
+        catch(NoSuchMethodException e){ok=type.getMethod("initLib",Application.class,String.class,String.class).invoke(null,app,BuildConfig.EZVIZ_APP_KEY,(Object)null);}
         if(Boolean.FALSE.equals(ok))throw new IllegalStateException("SDK initialization rejected");
         type.getMethod("showSDKLog",boolean.class).invoke(null,false);
         sdk=type.getMethod("getInstance").invoke(null);
@@ -49,11 +53,19 @@ final class EzvizCloud {
         Object started=call(player,"startRealPlay",new Class<?>[0]);if(Boolean.FALSE.equals(started))throw new IllegalStateException("Preview rejected");
     }
     private void stop(){
-        if(player!=null){try{call(player,"stopRealPlay",new Class<?>[0]);}catch(Exception ignored){}try{call(player,"release",new Class<?>[0]);}catch(Exception ignored){}player=null;}
+        if(player!=null){
+            Object old=player;player=null;
+            try{call(old,"stopRealPlay",new Class<?>[0]);}catch(Exception ignored){}
+            try{call(old,"release",new Class<?>[0]);}catch(NoSuchMethodException absent){
+                try{call(sdk,"releasePlayer",new Class<?>[]{Class.forName("com.videogo.openapi.EZPlayer")},old);}catch(Exception ignored){}
+            }catch(Exception ignored){}
+        }
     }
-    void close(){
+    synchronized void close(){
         if(closed)return;closed=true;
-        new Thread(()->{synchronized(this){stop();try{call(sdk,"setAccessToken",new Class<?>[]{String.class},(Object)null);}catch(Exception ignored){}}}).start();
+        // Complete session cleanup before a new adapter initializes the shared SDK.
+        // A delayed cleanup must not clear the next recorder's authorization.
+        stop();try{call(sdk,"setAccessToken",new Class<?>[]{String.class},(Object)null);}catch(Exception ignored){}
     }
     static int playErrorCode(Object error){
         if(error==null)return -1;
