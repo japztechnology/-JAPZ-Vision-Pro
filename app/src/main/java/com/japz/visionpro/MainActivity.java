@@ -645,7 +645,7 @@ public class MainActivity extends Activity {
     void groupPicker(){java.util.TreeSet<String> groups=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(Device d:devices)if(canView(d)&&!d.group.isEmpty())groups.add(d.group);if(master())groups.addAll(spaces());java.util.ArrayList<String> names=new java.util.ArrayList<>();names.add("All groups");names.addAll(groups);new AlertDialog.Builder(this).setTitle("Camera groups").setItems(names.toArray(new String[0]),(a,b)->{groupFilter=b==0?"":names.get(b);recorderFilter="";homeTab="Cameras";showHome();}).setNegativeButton("Close",null).show();}
     void settingsMenu(){showSettings();}
     void playbackMenu(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Recording center").setItems(new String[]{"Browse ONVIF recordings","Open recorder playback URL"},(a,b)->{if(b==0)onvifLogin("http://192.168.1.10/onvif/device_service");else manualReplay();}).setNegativeButton("Close",null).show();}
-    void renderDevices(){if(deviceList==null||!page.equals("Devices")||!deviceList.isAttachedToWindow())return;stopPreviewPlayback();previewCards.clear();deviceList.removeAllViews();if(homeTab.equals("Storage devices")){renderRecorders();return;}int shown=0;String q=search.trim().toLowerCase(Locale.ROOT);
+    void renderDevices(){if(deviceList==null||!page.equals("Devices"))return;stopPreviewPlayback();previewCards.clear();deviceList.removeAllViews();if(homeTab.equals("Storage devices")){renderRecorders();return;}int shown=0;String q=search.trim().toLowerCase(Locale.ROOT);
         for(int i=0;i<devices.size();i++){final int pos=i;Device d=devices.get(i);if(!canView(d))continue;if(!recorderFilter.isEmpty()&&!recorderFilter.equals(recorderKey(d)))continue;if(favoritesOnly&&!d.favorite)continue;if(!groupFilter.isEmpty()&&!groupFilter.equalsIgnoreCase(d.group))continue;if(!q.isEmpty()&&!(d.name+" "+d.group).toLowerCase(Locale.ROOT).contains(q))continue;shown++;
             deviceList.addView(previewCard(d),lp(-1,-2));gap(deviceList,10);
         }
@@ -963,19 +963,19 @@ public class MainActivity extends Activity {
         }).setNegativeButton("Close",null).show();
     }
     private final class PreviewCard {
-        final Device device;final android.widget.FrameLayout frame;final TextView placeholder,status;GridStream session;
+        final Device device;final android.widget.FrameLayout frame;final TextView placeholder,status;GridStream session;boolean unavailable;
         PreviewCard(Device d,android.widget.FrameLayout f,TextView ph,TextView st){device=d;frame=f;placeholder=ph;status=st;}
         void activate(int order){
-            if(session!=null||!foreground||!canView(device)||!frame.isAttachedToWindow())return;
+            if(session!=null||unavailable||!foreground||!canView(device)||!frame.isAttachedToWindow())return;
             try{
                 org.videolan.libvlc.util.VLCVideoLayout view=new org.videolan.libvlc.util.VLCVideoLayout(MainActivity.this);view.setBackgroundColor(Color.BLACK);
                 frame.addView(view,0,new android.widget.FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);
                 view.setOnClickListener(v->watchPreview(device));
                 session=new GridStream(device,view,status,order,true);gridStreams.add(session);handler.postDelayed(session.launch,300L+order*800L);
-            }catch(Exception|LinkageError ex){stop();status.setText("Preview unavailable • tap to open");}
+            }catch(Exception|LinkageError ex){stop();unavailable=true;status.setText("Preview unavailable • tap to open");}
         }
         void stop(){
-            GridStream old=session;session=null;if(old!=null){gridStreams.remove(old);old.close();frame.removeView(old.view);placeholder.setVisibility(View.VISIBLE);status.setText("Tap to view • preview paused");}
+            unavailable=false;GridStream old=session;session=null;if(old!=null){gridStreams.remove(old);old.close();frame.removeView(old.view);placeholder.setVisibility(View.VISIBLE);status.setText("Tap to view • preview paused");}
         }
     }
     private final ArrayList<GridStream> gridStreams=new ArrayList<>();
