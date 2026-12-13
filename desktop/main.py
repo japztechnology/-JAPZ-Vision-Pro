@@ -19,7 +19,7 @@ import onvif_local
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.11"
+VERSION="10.12"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -672,7 +672,7 @@ class Login:
         self.root.destroy()
 class DiscoveryWizard:
     def __init__(self,app):
-        self.app=app;self.closed=False;self.busy=False;self.cancel=threading.Event();self.events=queue.Queue();self.found=[];self.rows=[];self.preview=None;self.preview_index=None;self.verified=set();self.job=None
+        self.app=app;self.closed=False;self.busy=False;self.cancel=threading.Event();self.events=queue.Queue();self.found=[];self.rows=[];self.preview=None;self.preview_index=None;self.verified=set();self.job=None;self.adapters=[];self.adapter_index=0;self.adapter_loading=False
         self.win=tk.Toplevel(app.root);self.win.title("JAPZ Vision Pro | Add camera");self.win.geometry("1000x700");self.win.minsize(850,620);self.win.configure(bg=BG);self.win.transient(app.root);self.win.grab_set();self.win.protocol("WM_DELETE_WINDOW",self.close)
         top=tk.Frame(self.win,bg=PANEL);top.pack(fill="x",padx=12,pady=12);brand_label(top,48,PANEL).pack(side="left",padx=10,pady=8)
         tk.Label(top,text="Discover & connect cameras",bg=PANEL,fg=GOLD,font=("Segoe UI",20,"bold")).pack(side="left")
@@ -682,6 +682,7 @@ class DiscoveryWizard:
         self.progress=ttk.Progressbar(self.win,mode="indeterminate");self.progress.pack(fill="x",padx=16,pady=(4,0))
         self.buttons=tk.Frame(self.win,bg=BG);self.buttons.pack(fill="x",padx=16,pady=12)
         self.show_scan();self.timer=self.win.after(100,self.poll)
+        if not app.smoke:self.load_adapters()
     def clear(self):
         self.stop_preview()
         for frame in (self.content,self.buttons):
@@ -691,21 +692,45 @@ class DiscoveryWizard:
     def show_scan(self):
         self.clear()
         tk.Label(self.content,text="Find NVRs, DVRs and IP cameras on your local network",bg=BG,fg=WHITE,font=("Segoe UI",15,"bold")).pack(anchor="w",pady=8)
-        tk.Label(self.content,text="ONVIF discovery only. Enable ONVIF on your recorder or camera first. No passwords are tested during scanning.",bg=BG,fg=MUTED,wraplength=800,justify="left").pack(anchor="w",pady=(0,8))
-        self.tree=ttk.Treeview(self.content,columns=("name","ip","port","hardware"),show="headings",selectmode="browse")
-        for key,title,width in [("name","Device name",240),("ip","IP address",140),("port","ONVIF port",100),("hardware","Hardware / model",220)]:
+        tk.Label(self.content,text="Select your Wi-Fi or Ethernet adapter. ONVIF devices and possible CCTV devices appear separately. Scan only networks you administer.",bg=BG,fg=MUTED,wraplength=800,justify="left").pack(anchor="w",pady=(0,8))
+        network_row=tk.Frame(self.content,bg=PANEL);network_row.pack(fill="x",pady=(0,8))
+        tk.Label(network_row,text="Network adapter",bg=PANEL,fg=GOLD).pack(side="left",padx=8)
+        self.adapter_choice=ttk.Combobox(network_row,state="readonly",width=48);self.adapter_choice.pack(side="left",fill="x",expand=True,padx=6,pady=7)
+        self.adapter_choice.bind("<<ComboboxSelected>>",lambda _:self.set_adapter())
+        ttk.Button(network_row,text="Refresh adapters",command=self.load_adapters).pack(side="right",padx=6)
+        self.populate_adapters()
+        self.fallback=tk.BooleanVar(value=True)
+        tk.Checkbutton(self.content,text="Also find possible NVRs/cameras using common CCTV ports (local /24 maximum)",variable=self.fallback,bg=BG,fg=WHITE,selectcolor=PANEL,activebackground=BG,activeforeground=WHITE).pack(anchor="w",pady=(0,6))
+        self.tree=ttk.Treeview(self.content,columns=("name","ip","port","status"),show="headings",selectmode="browse")
+        for key,title,width in [("name","Device name",230),("ip","IP address",140),("port","Service ports",120),("status","Discovery status",240)]:
             self.tree.heading(key,text=title);self.tree.column(key,width=width)
         self.tree.pack(fill="both",expand=True);self.tree.bind("<Double-Button-1>",lambda _:self.connect_selected())
-        for k,d in enumerate(self.found):self.tree.insert("","end",iid=str(k),values=(d["name"],d["ip"],urlsplit(d["endpoint"]).port or (443 if d["endpoint"].startswith("https:") else 80),d["hardware"]))
+        for k,d in enumerate(self.found):self.tree.insert("","end",iid=str(k),values=(d["name"],d["ip"],d.get("ports") or str(urlsplit(d["endpoint"]).port or (443 if d["endpoint"].startswith("https:") else 80)),d.get("status","ONVIF discovered")))
         self.action("Cancel",self.close,side="left");self.action("Manual RTSP",self.manual,side="left");self.action("Manual IP",lambda:self.credentials(None),side="left")
         self.action("Connect selected",self.connect_selected,True);self.action("Scan network",self.scan)
-        self.status.config(text="Click Scan network to discover ONVIF-enabled devices.")
-    def scan(self):
-        if self.busy:return
-        self.busy=True;self.status.config(text="Scanning local network for ONVIF devices…");self.progress.start(14)
+        self.status.config(text="Choose your Wi-Fi adapter and click Scan network.")
+    def populate_adapters(self):
+        self.adapter_choice["values"]=[a["name"]+"  |  "+a["ip"]+"/"+str(a["prefix"]) for a in self.adapters]
+        if self.adapters:self.adapter_choice.current(min(self.adapter_index,len(self.adapters)-1))
+        else:self.adapter_choice.set("No adapter listed — refresh or use Manual IP")
+    def set_adapter(self):
+        self.adapter_index=max(0,self.adapter_choice.current())
+    def load_adapters(self):
+        if self.busy or self.adapter_loading:return
+        self.adapter_loading=True
         def work():
-            try:self.events.put(("scan",onvif_local.discover(self.cancel)))
-            except Exception:self.events.put(("error","Network discovery failed. Check your local network and Windows firewall."))
+            try:self.events.put(("adapters",onvif_local.adapters()))
+            except Exception:self.events.put(("adapters",[]))
+        threading.Thread(target=work,daemon=True).start()
+    def scan(self):
+        if self.busy or self.adapter_loading:return
+        if not self.adapters:
+            self.status.config(text="No active local IPv4 adapter listed. Refresh adapters or use Manual IP.");return
+        self.set_adapter();adapter=self.adapters[self.adapter_index];fallback=self.fallback.get()
+        self.busy=True;self.status.config(text="Scanning "+adapter["name"]+" ("+adapter["ip"]+") for ONVIF devices…");self.progress.start(14)
+        def work():
+            try:self.events.put(("scan",onvif_local.discover(self.cancel,adapter,fallback,lambda msg:self.events.put(("progress",msg)))))
+            except Exception:self.events.put(("error","Network discovery failed. Check the selected adapter and Windows firewall."))
         threading.Thread(target=work,daemon=True).start()
     def manual(self):
         if self.busy:return
@@ -725,7 +750,7 @@ class DiscoveryWizard:
             tk.Label(self.content,text=label,bg=BG,fg=GOLD,font=("Segoe UI",11)).pack(anchor="w",pady=(7,2))
             line=tk.Frame(self.content,bg=PANEL);line.pack(fill="x")
             e=tk.Entry(line,bg=PANEL,fg=WHITE,insertbackground=WHITE,font=("Segoe UI",13),show="*" if key=="password" else "");e.pack(side="left",fill="x",expand=True,ipady=8,padx=8);e.insert(0,initial);self.entries[key]=e
-            if key in ("ip","port") and device:e.config(state="readonly",readonlybackground=PANEL)
+            if key in ("ip","port") and device and device.get("kind")!="Candidate":e.config(state="readonly",readonlybackground=PANEL)
             if key=="password":
                 ttk.Button(line,text="Show / hide",command=lambda e=e:e.config(show="" if e.cget("show") else "*")).pack(side="right",padx=5)
         self.action("Back",self.show_scan,side="left");self.action("Connect & load channels",self.load_channels,True);self.status.config(text="Device authentication is required before loading profiles.")
@@ -735,7 +760,7 @@ class DiscoveryWizard:
         try:port=int(data["port"]);assert 1<=port<=65535
         except Exception:self.status.config(text="Enter a valid ONVIF port.");return
         if not ip or not data["username"].strip() or not data["password"]:self.status.config(text="Enter a local IPv4 address, username and password.");return
-        device=self.device or {"ip":ip,"endpoint":"http://"+ip+":"+str(port)+"/onvif/device_service","name":"ONVIF device"}
+        device=self.device if self.device and self.device.get("kind")!="Candidate" else {"ip":ip,"endpoint":"http://"+ip+":"+str(port)+"/onvif/device_service","name":"ONVIF device"}
         self.busy=True;self.progress.start(14);self.status.config(text="Authenticating and reading ONVIF media profiles…")
         self.entries["password"].delete(0,"end")
         def work():
@@ -780,14 +805,19 @@ class DiscoveryWizard:
     def poll(self):
         if self.closed:return
         try:
-            kind,result=self.events.get_nowait();self.busy=False;self.progress.stop()
-            if kind=="scan":
-                self.found=result;self.show_scan();self.status.config(text=str(len(result))+" ONVIF device(s) discovered." if result else "No response. Check ONVIF, VLAN and firewall, or use Manual IP.")
+            kind,result=self.events.get_nowait()
+            if kind=="progress":self.status.config(text=result)
+            elif kind=="adapters":
+                self.adapter_loading=False;self.adapters=result;self.adapter_index=0
+                if hasattr(self,"adapter_choice") and self.adapter_choice.winfo_exists():self.populate_adapters()
+            elif kind=="scan":
+                self.busy=False;self.progress.stop();self.found=result;self.show_scan();confirmed=sum(d.get("status")=="ONVIF discovered" for d in result)
+                self.status.config(text=f"{confirmed} ONVIF device(s), {len(result)-confirmed} unverified CCTV candidate(s)." if result else "No device found. Verify NVR IP/subnet, Wi-Fi isolation, ONVIF and firewall. Manual IP is available.")
             elif kind=="channels":
-                self.rows=result;self.verified=set()
+                self.busy=False;self.progress.stop();self.rows=result;self.verified=set()
                 if self.rows:self.channels()
                 else:self.status.config(text="No supported RTSP profiles returned. Use Manual RTSP if needed.")
-            else:self.status.config(text=result)
+            else:self.busy=False;self.progress.stop();self.status.config(text=result)
         except queue.Empty:pass
         if self.preview:
             self.preview_status.config(text=self.preview.status)
@@ -1172,7 +1202,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.11")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.12")==version_tuple(VERSION)
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
         assert onvif_local.local_ip("8.8.8.8") is None
         assert onvif_local.stream_url("rtsp://192.168.1.20:554/live","192.168.1.20","user","p@ss").endswith("user:p%40ss@192.168.1.20:554/live")

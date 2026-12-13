@@ -12,4 +12,14 @@ class DiscoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):o.stream_url("rtsp://192.168.1.21/live","192.168.1.20","a","b")
     def test_encode(self):
         self.assertEqual(o.stream_url("rtsp://192.168.1.20/live","192.168.1.20","a@b","p:/?"),"rtsp://a%40b:p%3A%2F%3F@192.168.1.20:554/live")
+    def test_adapters(self):
+        rows=[{"InterfaceAlias":"Ethernet","IPAddress":"10.0.0.10","PrefixLength":16},{"InterfaceAlias":"Wi-Fi","IPAddress":"192.168.1.23","PrefixLength":24},{"InterfaceAlias":"Loopback","IPAddress":"127.0.0.1","PrefixLength":8}]
+        result=o.parse_adapters(rows)
+        self.assertEqual(result[0]["name"],"Wi-Fi")
+        self.assertEqual(len(result),2)
+        self.assertEqual(str(o.scan_network(result[1])),"10.0.0.0/24")
+        self.assertEqual(str(o.scan_network({"ip":"192.168.1.130","prefix":25})),"192.168.1.128/25")
+    def test_probes(self):
+        self.assertIn(b"tds:Device",o.probe_message("tds:Device"))
+        self.assertNotIn(b"<d:Types>",o.probe_message(""))
 if __name__=="__main__":unittest.main()

@@ -1,5 +1,6 @@
-"""Local ONVIF discovery and read-only Media1 profile access. No port sweeps."""
-import base64, datetime, hashlib, ipaddress, os, socket, time, uuid
+"""Local camera discovery and read-only ONVIF Media1 access, limited to selected connected LAN."""
+import base64, datetime, hashlib, ipaddress, os, socket, time, uuid, json, subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.request
 from urllib.parse import urlsplit, urlunsplit, quote, unquote
 from xml.etree import ElementTree as ET
@@ -54,22 +55,83 @@ def parse_discovery(raw,source_ip):
             results.append({"ip":source_ip,"endpoint":endpoint,"name":labels.get("name") or labels.get("hardware") or "ONVIF device","hardware":labels.get("hardware","Not reported"),"kind":labels.get("type","ONVIF device")})
             break
     return results
-def discover(cancel,seconds=5):
-    # Standard multicast discovery only, TTL 1; no password attempts during discovery.
-    message=('<?xml version="1.0" encoding="UTF-8"?>'
-      '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl">'
+def adapters():
+    """Read active Windows IPv4 interfaces without administrator privileges."""
+    command = ("$ErrorActionPreference='Stop'; "
+      "$up=@(Get-NetIPInterface -AddressFamily IPv4 | Where-Object {$_.ConnectionState -eq 'Connected'} | Select-Object -ExpandProperty InterfaceIndex); "
+      "@(Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | Where-Object {$up -contains $_.InterfaceIndex} | Select-Object InterfaceAlias,IPAddress,PrefixLength) | ConvertTo-Json -Compress")
+    r=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",command],capture_output=True,timeout=12,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),check=True)
+    return parse_adapters(json.loads(r.stdout.decode("utf-8-sig")))
+def parse_adapters(rows):
+    if isinstance(rows,dict):rows=[rows]
+    result=[];seen=set()
+    for row in rows or []:
+        try:
+            ip=local_ip(row["IPAddress"]);prefix=int(row["PrefixLength"])
+            if not ip or not 1<=prefix<=32 or ip in seen:continue
+            name=str(row["InterfaceAlias"])[:100];seen.add(ip)
+            result.append({"ip":ip,"prefix":prefix,"name":name})
+        except (ValueError,KeyError,TypeError):continue
+    return sorted(result,key=lambda a:(0 if any(x in a["name"].casefold() for x in ("wi-fi","wifi","wireless","wlan")) else 1,a["name"]))
+def scan_network(adapter):
+    ip=ipaddress.IPv4Address(adapter["ip"]);prefix=int(adapter["prefix"])
+    if not local_ip(str(ip)) or not 1<=prefix<=32:raise ValueError("Invalid interface")
+    return ipaddress.IPv4Network((ip,max(24,prefix)),strict=False)
+def probe_message(kind):
+    types="<d:Types>"+kind+"</d:Types>" if kind else ""
+    return ('<?xml version="1.0" encoding="UTF-8"?>'
+      '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl" xmlns:tds="http://www.onvif.org/ver10/device/wsdl">'
       '<s:Header><a:MessageID>urn:uuid:'+str(uuid.uuid4())+'</a:MessageID><a:To s:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To><a:Action s:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action></s:Header>'
-      '<s:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></s:Body></s:Envelope>').encode()
+      '<s:Body><d:Probe>'+types+'</d:Probe></s:Body></s:Envelope>').encode()
+def multicast_discover(cancel,adapter=None,seconds=5):
     found={}
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_UDP) as sock:
-        sock.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_TTL,1);sock.bind(("",0));sock.settimeout(.4)
-        for _ in range(2):sock.sendto(message,("239.255.255.250",3702))
+        sock.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_TTL,1)
+        source=adapter["ip"] if adapter else ""
+        sock.bind((source,0))
+        if source:sock.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_IF,socket.inet_aton(source))
+        sock.settimeout(.35)
+        for kind in ("dn:NetworkVideoTransmitter","tds:Device",""):
+            sock.sendto(probe_message(kind),("239.255.255.250",3702))
         deadline=time.monotonic()+seconds
         while not cancel.is_set() and time.monotonic()<deadline and len(found)<128:
-            try:raw,source=sock.recvfrom(65535)
+            try:raw,peer=sock.recvfrom(65535)
             except socket.timeout:continue
-            for d in parse_discovery(raw,source[0]):found.setdefault(d["ip"],d)
-    return sorted(found.values(),key=lambda d:ipaddress.IPv4Address(d["ip"]))
+            if adapter and ipaddress.IPv4Address(peer[0]) not in ipaddress.IPv4Network((adapter["ip"],adapter["prefix"]),strict=False):continue
+            for d in parse_discovery(raw,peer[0]):
+                d["status"]="ONVIF discovered";d["ports"]="";found.setdefault(d["ip"],d)
+    return found
+def candidate_ports(ip,source,cancel):
+    open_ports=[]
+    for port in (554,8554,8000,37777):
+        if cancel.is_set():break
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+                sock.settimeout(.35);sock.bind((source,0))
+                if sock.connect_ex((ip,port))==0:open_ports.append(port)
+        except OSError:continue
+    return open_ports
+def discover(cancel,adapter=None,include_candidates=False,progress=None):
+    found={}
+    try:found=multicast_discover(cancel,adapter)
+    except OSError:
+        if not include_candidates:raise
+    if adapter and include_candidates and not cancel.is_set():
+        network=scan_network(adapter);source=adapter["ip"]
+        hosts=[str(ip) for ip in network.hosts() if str(ip)!=source and local_ip(str(ip)) and str(ip) not in found]
+        if progress:progress("Checking CCTV service ports on "+str(network)+" (unverified candidates)…")
+        with ThreadPoolExecutor(max_workers=20) as pool:
+            futures={pool.submit(candidate_ports,ip,source,cancel):ip for ip in hosts}
+            for future in as_completed(futures):
+                if cancel.is_set():
+                    for f in futures:f.cancel()
+                    break
+                ip=futures[future]
+                try:ports=future.result()
+                except Exception:continue
+                if ports:
+                    found[ip]={"ip":ip,"endpoint":"http://"+ip+"/onvif/device_service","name":"Possible camera / recorder","hardware":"Not verified","kind":"Candidate","status":"CCTV port open; unverified","ports":", ".join(map(str,ports))}
+    return sorted(found.values(),key=lambda d:(d.get("status")!="ONVIF discovered",ipaddress.IPv4Address(d["ip"])))
 def soap(endpoint,ip,namespace,action,body,username,password):
     safe_endpoint(endpoint,ip)
     nonce=os.urandom(20);created=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
