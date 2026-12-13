@@ -20,7 +20,7 @@ import hik_sdk
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.17"
+VERSION="10.18"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -33,7 +33,7 @@ def brand_label(parent,size,background):
 class LoginHero(tk.Canvas):
     """Exact approved reference artwork, cropped to exclude the mock login controls."""
     def __init__(self,parent):
-        super().__init__(parent,bg="#090909",highlightthickness=0,width=640,height=600)
+        super().__init__(parent,bg="#090909",highlightthickness=0,width=480,height=480)
         self.source=Image.open(Path(__file__).resolve().parent/"japz_approved_hero.webp").convert("RGB")
         self.pending=None;self.animation_id=None;self.phase=0;self.bind("<Configure>",self.resize);self.bind("<Map>",self.resize)
         self.animate_enabled=True
@@ -71,9 +71,9 @@ class LoginHero(tk.Canvas):
 
 def login_button_image(master,colors):
     from PIL import ImageColor
-    width,height=160,54
+    width,height=160,36
     img=Image.new("RGBA",(width,height));draw=ImageDraw.Draw(img)
-    stops=[(0,colors[0]),(.15,colors[1]),(.56,colors[2]),(.95,colors[3]),(1,colors[4])]
+    stops=[(0,colors[0]),(.2,colors[1]),(.65,colors[2]),(.97,colors[3]),(1,colors[3])]
     for y in range(height):
         t=y/(height-1)
         for k in range(len(stops)-1):
@@ -82,8 +82,8 @@ def login_button_image(master,colors):
                 p=(t-lo)/(hi-lo);a=ImageColor.getrgb(c1);b=ImageColor.getrgb(c2)
                 draw.line((0,y,width,y),fill=tuple(round(x+(z-x)*p) for x,z in zip(a,b))+(255,))
                 break
-    mask=Image.new("L",img.size);ImageDraw.Draw(mask).rounded_rectangle((0,0,width-1,height-1),radius=12,fill=255)
-    img.putalpha(mask);ImageDraw.Draw(img).rounded_rectangle((0,0,width-1,height-1),radius=12,outline=colors[0],width=2)
+    mask=Image.new("L",img.size);ImageDraw.Draw(mask).rounded_rectangle((0,0,width-1,height-1),radius=9,fill=255)
+    img.putalpha(mask);ImageDraw.Draw(img).rounded_rectangle((0,0,width-1,height-1),radius=9,outline=colors[0],width=1)
     return ImageTk.PhotoImage(img,master=master)
 
 def read_remembered_email():
@@ -515,10 +515,24 @@ def auth_error(error):
 class Login:
     def __init__(self,root,smoke=False):
         self.root=root;self.smoke=smoke;self.busy=False;self.events=queue.Queue();self.session=None;self.dashboard=None;self.mode="login";self.email="" if smoke else read_remembered_email();self.remember=bool(self.email);self.auth_images=None
-        root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("1420x840");root.minsize(1040,720)
+        root.title("JAPZ Vision Pro | Account access");root.configure(bg="#0c0d0f");self.compact_geometry()
         root.protocol("WM_DELETE_WINDOW",self.close)
         self.render();self.poll_id=root.after(100,self.poll);self.updater=None if smoke else StartupUpdater(self)
         if not smoke and getattr(sys,"frozen",False) and Path(sys.executable).resolve()!=installed_exe().resolve() and not (ROOT/"desktop-setup-offered").exists():root.after(250,self.offer_desktop_setup)
+    def compact_geometry(self):
+        # Fit the login to the usable desktop without covering the taskbar.
+        left=top=0;right=self.root.winfo_screenwidth();bottom=self.root.winfo_screenheight()
+        try:
+            from ctypes import wintypes
+            area=wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030,0,ctypes.byref(area),0):
+                left,top,right,bottom=area.left,area.top,area.right,area.bottom
+        except Exception:pass
+        available_w=max(320,right-left);available_h=max(320,bottom-top)
+        width=min(1040,max(300,available_w-48));height=min(640,max(280,available_h-86))
+        self.root.minsize(min(780,width),min(500,height))
+        x=left+(available_w-width)//2;y=top+max(0,(available_h-height-30)//2)
+        self.root.geometry(f"{width}x{height}{x:+d}{y:+d}")
     def offer_desktop_setup(self):
         if self.busy or self.dashboard or (self.updater and self.updater.busy):return
         if messagebox.askyesno("JAPZ Vision Pro desktop setup","Save JAPZ Vision Pro in your Windows user profile and create a desktop shortcut with the original JAPZ logo? No administrator access is required. Future updates will use the same application location.",parent=self.root):
@@ -551,7 +565,7 @@ class Login:
     def render(self):
         for child in self.root.winfo_children():child.destroy()
         self.fields={};self.root.title("JAPZ Vision Pro | Secure sign in")
-        surface="#111316";edge="#737477";gold="#f5ce64"
+        surface="#151619";edge="#44464b";gold="#f3cc73"
         style=ttk.Style(self.root);style.theme_use("clam")
         if self.auth_images is None:
             self.auth_images=[login_button_image(self.root,c) for c in [
@@ -560,23 +574,26 @@ class Login:
                 ("#c6a361","#e9b94a","#b77b09","#87560a","#b78a34"),
                 ("#9f936e","#b1a17a","#8b7f61","#6a6048","#847755")]]
             normal,hover,pressed,disabled=self.auth_images
-            style.element_create("Japz.Gold.button","image",normal,("disabled",disabled),("pressed",pressed),("active",hover),border=12,sticky="nsew")
+            style.element_create("Japz.Gold.button","image",normal,("disabled",disabled),("pressed",pressed),("active",hover),border=(9,0,9,0),sticky="nsew")
         style.layout("Auth.TButton",[("Japz.Gold.button",{"sticky":"nsew","children":[("Button.padding",{"sticky":"nsew","children":[("Button.label",{"sticky":"nsew"})]})]})])
-        style.configure("Auth.TButton",foreground="#100d07",padding=(12,15),font=("Segoe UI",17,"bold"))
+        style.configure("Auth.TButton",foreground="#100d07",padding=(10,8),font=("Segoe UI",13,"bold"))
         style.map("Auth.TButton",foreground=[("disabled","#29251d")])
-        style.configure("AuthSecondary.TButton",background="#1b1d20",foreground=WHITE,relief="flat",borderwidth=1,padding=(12,9),font=("Segoe UI",11))
+        style.configure("AuthSecondary.TButton",background="#1b1d20",foreground=WHITE,relief="flat",borderwidth=1,padding=(9,6),font=("Segoe UI",9))
         style.map("AuthSecondary.TButton",background=[("active","#33302a")])
         mast=tk.Frame(self.root,bg="#111315");mast.pack(fill="x")
-        brand_label(mast,42,"#111315").pack(side="left",padx=(16,8),pady=7)
-        tk.Label(mast,text="JAPZ Vision Pro",bg="#111315",fg=WHITE,font=("Segoe UI",16,"bold")).pack(side="left")
-        tk.Label(mast,text="PROFESSIONAL VIDEO MONITORING",bg="#111315",fg=gold,font=("Segoe UI",10)).pack(side="right",padx=18)
+        brand_label(mast,30,"#111315").pack(side="left",padx=(12,7),pady=5)
+        tk.Label(mast,text="JAPZ Vision Pro",bg="#111315",fg=WHITE,font=("Segoe UI",13,"bold")).pack(side="left")
+        tk.Label(mast,text="SECURE CUSTOMER ACCESS",bg="#111315",fg=gold,font=("Segoe UI",9)).pack(side="right",padx=12)
         tk.Frame(self.root,bg="#ce9c35",height=2).pack(fill="x")
-        outer=tk.Frame(self.root,bg=BG);outer.pack(fill="both",expand=True)
-        outer.columnconfigure(0,weight=5,uniform="auth",minsize=600)
-        outer.columnconfigure(1,weight=3,uniform="auth",minsize=400)
+        footer=tk.Frame(self.root,bg="#101113");footer.pack(side="bottom",fill="x")
+        tk.Label(footer,text="JAPZ Vision Pro  ·  Windows V"+VERSION,bg="#101113",fg=MUTED,font=("Segoe UI",9)).pack(side="left",padx=12,pady=5)
+        tk.Label(footer,text="PRIVATE CAMERA WORKSPACE",bg="#101113",fg=MUTED,font=("Segoe UI",8)).pack(side="right",padx=12)
+        outer=tk.Frame(self.root,bg="#0c0d0f");outer.pack(fill="both",expand=True,padx=12,pady=12)
+        outer.columnconfigure(0,weight=5,minsize=320)
+        outer.columnconfigure(1,weight=4,minsize=300)
         outer.rowconfigure(0,weight=1)
-        hero=LoginHero(outer);hero.grid(row=0,column=0,sticky="nsew");self.hero=hero
-        rail=tk.Frame(outer,bg=surface);rail.grid(row=0,column=1,sticky="nsew")
+        hero=LoginHero(outer);hero.grid(row=0,column=0,sticky="nsew",padx=(0,10));self.hero=hero
+        rail=tk.Frame(outer,bg=surface,highlightbackground="#37342d",highlightthickness=1);rail.grid(row=0,column=1,sticky="nsew")
         rail.grid_propagate(False);rail.columnconfigure(0,weight=1);rail.rowconfigure(0,weight=1)
         viewport=tk.Canvas(rail,bg=surface,borderwidth=0,highlightthickness=0);viewport.grid(row=0,column=0,sticky="nsew")
         scroll=ttk.Scrollbar(rail,orient="vertical",command=viewport.yview);viewport.configure(yscrollcommand=scroll.set)
@@ -585,32 +602,33 @@ class Login:
         def layout(event=None):
             vw=viewport.winfo_width();vh=viewport.winfo_height()
             if vw<50 or vh<50:return
-            width=max(1,min(660,vw-32))
+            width=max(1,min(400,vw-40))
             viewport.itemconfigure(item,width=width)
             height=form.winfo_reqheight()
-            viewport.coords(item,(vw-width)//2,max(12,(vh-height)//2))
-            viewport.configure(scrollregion=(0,0,vw,max(vh,height+24)))
-            if height+24>vh:
+            viewport.coords(item,(vw-width)//2,max(8,(vh-height)//2))
+            viewport.configure(scrollregion=(0,0,vw,max(vh,height+16)))
+            if height+16>vh:
                 if not scroll.winfo_ismapped():scroll.grid(row=0,column=1,sticky="ns")
             else:
                 if scroll.winfo_ismapped():scroll.grid_remove()
                 viewport.yview_moveto(0)
         viewport.bind("<Configure>",layout);form.bind("<Configure>",layout);self.login_viewport=viewport;self.login_layout=layout
         mode=self.mode
-        title=tk.Frame(form,bg=surface);title.pack(pady=(2,2))
-        tk.Label(title,text="JAPZ",fg="#e8e8e8",bg=surface,font=("Segoe UI",28,"bold italic")).pack(side="left")
-        tk.Label(title,text=" Vision Pro",fg=gold,bg=surface,font=("Segoe UI",28,"bold italic")).pack(side="left")
-        tk.Label(form,text="Professional Video Monitoring",bg=surface,fg=WHITE,font=("Segoe UI",12,"italic")).pack(pady=(0,15))
+        tk.Label(form,text="CUSTOMER SIGN IN" if mode=="login" else "ACCOUNT SECURITY",fg=gold,bg=surface,font=("Segoe UI",9,"bold")).pack(pady=(0,5))
+        title=tk.Frame(form,bg=surface);title.pack(pady=(0,2))
+        tk.Label(title,text="JAPZ",fg="#e8e8e8",bg=surface,font=("Segoe UI",22,"bold italic")).pack(side="left")
+        tk.Label(title,text=" Vision Pro",fg=gold,bg=surface,font=("Segoe UI",22,"bold italic")).pack(side="left")
+        tk.Label(form,text="Professional Video Monitoring",bg=surface,fg=MUTED,font=("Segoe UI",10)).pack(pady=(0,12))
         if mode!="login":
             heading={"forgot":"Reset password","reset":"Verify security code","register":"Create account","resend":"Verify email"}[mode]
-            tk.Label(form,text=heading,bg=surface,fg=gold,font=("Segoe UI",17,"bold")).pack(anchor="w",pady=(0,6))
+            tk.Label(form,text=heading,bg=surface,fg=gold,font=("Segoe UI",14,"bold")).pack(anchor="w",pady=(0,4))
         def field(key,label,value="",secret=False):
-            tk.Label(form,text=label,bg=surface,fg=MUTED,font=("Segoe UI",10)).pack(anchor="w",pady=(7,3))
+            tk.Label(form,text=label,bg=surface,fg=MUTED,font=("Segoe UI",9)).pack(anchor="w",pady=(5,3))
             row=tk.Frame(form,bg="#1d2023",highlightbackground=edge,highlightthickness=1);row.pack(fill="x")
             icon={"email":"✉","name":"●","code":"#","password":"◆","password_confirm":"◆"}[key]
-            tk.Label(row,text=icon,bg="#1d2023",fg=gold,width=3,font=("Segoe UI Symbol",15)).pack(side="left",padx=(5,0))
-            e=tk.Entry(row,bg="#1d2023",fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",14),show="•" if secret else "")
-            e.pack(side="left",fill="x",expand=True,ipady=10,padx=(4,8));e.insert(0,value);self.fields[key]=e
+            tk.Label(row,text=icon,bg="#1d2023",fg=gold,width=2,font=("Segoe UI Symbol",12)).pack(side="left",padx=(5,0))
+            e=tk.Entry(row,bg="#1d2023",fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",11),show="•" if secret else "")
+            e.pack(side="left",fill="x",expand=True,ipady=6,padx=(4,6));e.insert(0,value);self.fields[key]=e
             e.bind("<FocusIn>",lambda event:row.configure(highlightbackground=gold))
             e.bind("<FocusOut>",lambda event:row.configure(highlightbackground=edge))
             if secret:
@@ -618,7 +636,7 @@ class Login:
                     visible=not bool(e.cget("show"));e.configure(show="•" if visible else "");btn.configure(text="Show" if visible else "Hide")
                 btn=tk.Button(row,text="Show",command=toggle,bg="#1d2023",fg=gold,activebackground="#302a20",activeforeground=WHITE,relief="flat",font=("Segoe UI",10),cursor="hand2");btn.pack(side="right",padx=6)
         def link(parent,text,command,side="left"):
-            btn=tk.Button(parent,text=text,command=command,bg=surface,fg=gold,activebackground=surface,activeforeground=WHITE,relief="flat",cursor="hand2",font=("Segoe UI",11,"underline"),padx=2,pady=5)
+            btn=tk.Button(parent,text=text,command=command,bg=surface,fg=gold,activebackground=surface,activeforeground=WHITE,relief="flat",cursor="hand2",font=("Segoe UI",9,"underline"),padx=2,pady=3)
             btn.pack(side=side);return btn
         if mode=="register":field("name","Full name")
         field("email","Email or username",self.email)
@@ -626,30 +644,28 @@ class Login:
         if mode in ("login","register","reset"):field("password","New password" if mode=="reset" else "Password",secret=True)
         if mode in ("register","reset"):field("password_confirm","Confirm password",secret=True)
         if mode=="login":
-            line=tk.Frame(form,bg=surface);line.pack(fill="x",pady=(8,0))
+            line=tk.Frame(form,bg=surface);line.pack(fill="x",pady=(5,0))
             self.remember_var=tk.BooleanVar(value=self.remember)
             def set_remember():
                 self.remember=self.remember_var.get()
                 if not self.remember and not self.smoke:remember_email("",False)
-            tk.Checkbutton(line,text="Remember email",variable=self.remember_var,command=set_remember,bg=surface,fg=WHITE,activebackground=surface,activeforeground=WHITE,selectcolor="#28231a",font=("Segoe UI",11),borderwidth=0).pack(side="left")
+            tk.Checkbutton(line,text="Remember email",variable=self.remember_var,command=set_remember,bg=surface,fg=WHITE,activebackground=surface,activeforeground=WHITE,selectcolor="#28231a",font=("Segoe UI",9),borderwidth=0).pack(side="left")
             link(line,"Forgot password?",lambda:self.switch("forgot"),"right")
-        self.status=tk.Label(form,text="",fg=gold,bg=surface,wraplength=360,justify="left",font=("Segoe UI",10));self.status.pack(fill="x",pady=(4,3))
+        self.status=tk.Label(form,text="",fg=gold,bg=surface,wraplength=290,justify="left",font=("Segoe UI",9));self.status.pack(fill="x",pady=(3,2))
         self.submit=ttk.Button(form,text={"login":"Sign in  →","forgot":"Send OTP","reset":"Verify and reset","register":"Create account","resend":"Send verification email"}[mode],style="Auth.TButton",command=self.perform);self.submit.pack(fill="x",pady=(2,0))
-        links=tk.Frame(form,bg=surface);links.pack(pady=(7,5))
+        links=tk.Frame(form,bg=surface);links.pack(pady=(5,2))
         if mode=="login":
-            tk.Label(links,text="Don't have an account?",bg=surface,fg=WHITE,font=("Segoe UI",10)).pack(side="left")
+            tk.Label(links,text="New customer?",bg=surface,fg=WHITE,font=("Segoe UI",9)).pack(side="left")
             link(links,"Create account",lambda:self.switch("register"))
             extra=tk.Frame(form,bg=surface);extra.pack();link(extra,"Resend verification",lambda:self.switch("resend"))
         else:
             link(links,"Back to sign in",lambda:self.switch("login"))
-        shared=tk.Frame(form,bg="#1e2023",highlightbackground="#56595d",highlightthickness=1);shared.pack(fill="x",pady=(8,10))
-        tk.Label(shared,text="▯ + ▦",bg="#1e2023",fg=WHITE,font=("Segoe UI Symbol",22)).pack(side="left",padx=10,pady=10)
-        tk.Label(shared,text="The same account works on\nmobile and Windows.",bg="#1e2023",fg=WHITE,font=("Segoe UI",11),justify="left").pack(side="left",pady=12)
+        shared=tk.Frame(form,bg="#1e2023",highlightbackground="#3a3b3e",highlightthickness=1);shared.pack(fill="x",pady=(5,7))
+        tk.Label(shared,text="▯ + ▦",bg="#1e2023",fg=WHITE,font=("Segoe UI Symbol",14)).pack(side="left",padx=9,pady=6)
+        tk.Label(shared,text="One account · Mobile & Windows",bg="#1e2023",fg=WHITE,font=("Segoe UI",9),justify="left",wraplength=200).pack(side="left",pady=8)
         tools=tk.Frame(form,bg=surface);tools.pack(pady=(4,0))
         ttk.Button(tools,text="⟳  Check for updates",style="AuthSecondary.TButton",command=lambda:self.updater.check(True) if self.updater else None).pack(side="left",padx=3)
         ttk.Button(tools,text="Desktop shortcut",style="AuthSecondary.TButton",command=self.install_desktop).pack(side="left",padx=3)
-        footer=tk.Frame(self.root,bg="#101113");footer.pack(fill="x")
-        tk.Label(footer,text="JAPZ Vision Pro  ·  Windows V"+VERSION,bg="#101113",fg=MUTED,font=("Segoe UI",10)).pack(side="left",padx=16,pady=6)
         self.root.bind("<Return>",lambda _:self.perform());self.fields["email"].focus_set()
         viewport.after_idle(layout)
     def switch(self,mode):
@@ -697,7 +713,7 @@ class Login:
     def return_to_login(self,reason=""):
         session=self.session;self.session=None;self.dashboard=None
         if session and not self.smoke:threading.Thread(target=session.revoke,daemon=True).start()
-        self.mode="login";self.busy=False;self.render();self.root.deiconify()
+        self.mode="login";self.busy=False;self.root.state("normal");self.compact_geometry();self.render();self.root.deiconify()
         self.status.config(text=reason or "Signed out. Sign in to reopen your workspace.")
     def exit_for_update(self):
         if self.dashboard:
@@ -1413,13 +1429,14 @@ if __name__=="__main__":
     root=tk.Tk()
     if "--smoke-test" in sys.argv:
         login=Login(root,smoke=True);root.update();assert login.dashboard is None
-        root.update_idletasks();login.hero.paint();assert login.hero.winfo_width()>400;assert login.hero.photo.width()==login.hero.winfo_width()
+        root.update_idletasks();login.hero.paint();assert login.hero.winfo_width()>300;assert login.hero.photo.width()==login.hero.winfo_width()
         assert login.hero.source.size==(1042,838)
         login.login_layout();root.update_idletasks()
         assert login.login_viewport.winfo_width()>200
-        assert abs(login.login_card.winfo_width()-min(660,login.login_viewport.winfo_width()-32))<=2
+        assert abs(login.login_card.winfo_width()-min(400,login.login_viewport.winfo_width()-40))<=2
+        assert root.winfo_width()<=1040 and root.winfo_height()<=640
         root.geometry("1600x900");root.update();root.update_idletasks();login.hero.paint();login.login_layout();root.update_idletasks()
-        assert abs(login.login_card.winfo_width()-min(660,login.login_viewport.winfo_width()-32))<=2
+        assert abs(login.login_card.winfo_width()-min(400,login.login_viewport.winfo_width()-40))<=2
         login.switch("forgot");login.switch("login")
         try:Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"admin","enabled":1}});raise AssertionError("Admin accepted")
         except ValueError:pass
@@ -1431,7 +1448,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.17")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.18")==version_tuple(VERSION)
         info=hik_sdk.DeviceInfo();info.analog=4;info.ip_low=16;assert hik_sdk.channel_counts(info)==(4,16)
         assert checksum_from_text("\ufeff"+ "a"*64+"  "+UPDATE_ASSET)=="a"*64
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
