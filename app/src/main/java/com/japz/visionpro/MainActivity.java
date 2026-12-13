@@ -690,7 +690,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<devices.size();i++){
             Device actual=devices.get(i);if(actual.url.equals(requested.url)&&canView(actual)){
                 recorderFilter=recorderKey(actual);selected=i;count=1;full=false;replayUrl=null;
-                localProfile().edit().putBoolean("standard_live_player",false).apply();showLive();return;
+                localProfile().edit().putBoolean("standard_live_player",!actual.verifiedStream.isEmpty()).apply();showLive();return;
             }
         }
         showHome();toast("No authorized saved camera available.");
@@ -728,7 +728,7 @@ public class MainActivity extends Activity {
         if(allowed("ptz")&&!d.onvif.isEmpty()&&!d.profile.isEmpty())body.addView(button("PTZ controls",()->ptzDialog(d)),lp(-1,dp(46)));
         body.addView(button("Switch to standard player",()->{localProfile().edit().putBoolean("standard_live_player",true).apply();showLive();}),lp(-1,dp(46)));
         if(master())body.addView(button("Video encryption / verification code",()->videoEncryptionSettings(d)),lp(-1,dp(46)));
-        body.addView(txt("Main stream is the default for unconfirmed cameras. Software decoding can fix decoder issues, but cannot decrypt proprietary encrypted streams. Only confirm the picture if you can actually see the camera.",12,MUTED));
+        body.addView(txt("Low-bandwidth substream is tried first for unconfirmed cameras. The alternate stream is tried once if video fails. Software decoding cannot decrypt proprietary encrypted streams. Only confirm the picture if you can actually see the camera.",12,MUTED));
         LinearLayout tabs=horizontal();rowButton(tabs,"Live Video",()->{});if(master())rowButton(tabs,"Playback",()->{if(!d.onvif.isEmpty())onvifLogin(d.onvif);else manualReplay();});rowButton(tabs,"Events",this::showEvents);root.addView(tabs);
         view.post(()->{if(!foreground||!signedIn()||!canView(d)||!view.isAttachedToWindow())return;inlineLive=new InlineLive(d,view,status,quality,decoder);inlineLive.start();});
     }
@@ -743,10 +743,17 @@ public class MainActivity extends Activity {
         final Device device;final org.videolan.libvlc.util.VLCVideoLayout view;final TextView status;final Button quality,decoder;
         org.videolan.libvlc.LibVLC lib;org.videolan.libvlc.MediaPlayer player;String stream;boolean software=true,output=false,fallbackUsed=false,confirmed=false;
         final Runnable timeout;
-        InlineLive(Device d,org.videolan.libvlc.util.VLCVideoLayout v,TextView st,Button q,Button de){device=d;view=v;status=st;quality=q;decoder=de;stream="sub".equals(localProfile().getString(liveQualityKey(d),"main"))?substreamFor(d):d.url;timeout=()->{if(active()&&!output){String other=stream.equals(device.url)?substreamFor(device):device.url;if(!fallbackUsed&&!other.equals(stream)){fallbackUsed=true;stream=other;startAttempt();}else{stop();status.setText("No video output from either available stream. Check NVR channel, encoding and LAN/VPN.");state(device,"No video output");}}};}
+        InlineLive(Device d,org.videolan.libvlc.util.VLCVideoLayout v,TextView st,Button q,Button de){device=d;view=v;status=st;quality=q;decoder=de;stream="sub".equals(localProfile().getString(liveQualityKey(d),"main".equals(d.verifiedStream)?"main":"sub"))?substreamFor(d):d.url;timeout=()->{if(active()&&!output)retryOther("No video output");};}
         boolean active(){return inlineLive==this&&foreground&&canView(device)&&view.isAttachedToWindow()&&!isFinishing()&&!isDestroyed();}
         void stop(){handler.removeCallbacks(timeout);output=false;confirmed=false;org.videolan.libvlc.MediaPlayer p=player;player=null;if(p!=null){try{p.setEventListener(null);p.stop();}catch(Exception ignored){}try{p.detachViews();}catch(Exception ignored){}try{p.release();}catch(Exception ignored){}}org.videolan.libvlc.LibVLC l=lib;lib=null;if(l!=null)try{l.release();}catch(Exception ignored){}}
         void close(){stop();}
+        // One alternate per explicit connection; no unbounded authentication retries.
+        void retryOther(String reason){
+            if(!active())return;
+            String other=stream.equals(device.url)?substreamFor(device):device.url;
+            if(!fallbackUsed&&!other.equals(stream)){fallbackUsed=true;stream=other;startAttempt();return;}
+            stop();status.setText(reason+" • check recorder login, channel, H.264/H.265 and LAN/VPN. Try standard player.");state(device,"Last stream: no video");
+        }
         void start(){fallbackUsed=false;startAttempt();}
         void startAttempt(){
             if(!active())return;stop();String mode=stream.equals(device.url)?"Main stream":"Substream";if(quality!=null)quality.setText(mode);if(decoder!=null)decoder.setText(software?"Software":"Hardware");status.setText("Connecting • "+mode+" • "+(software?"Software":"Hardware"));status.setTextColor(GOLD);
@@ -754,12 +761,12 @@ public class MainActivity extends Activity {
                 final org.videolan.libvlc.MediaPlayer p=new org.videolan.libvlc.MediaPlayer(lib);player=p;p.attachViews(view,null,false,false);
                 p.setEventListener(event->{if(!active()||player!=p)return;
                     if(event.type==org.videolan.libvlc.MediaPlayer.Event.Vout){if(event.getVoutCount()>0){output=true;handler.removeCallbacks(timeout);if(!confirmed){status.setText("Video output active • check picture");state(device,"Video output — picture not verified");}}else{output=false;confirmed=false;status.setText("Waiting for video output…");handler.removeCallbacks(timeout);handler.postDelayed(timeout,22000);}}
-                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EncounteredError){output=false;handler.removeCallbacks(timeout);status.setText("Video failed. Check recorder login, channel, format and LAN/VPN. Try other stream once.");state(device,"Last stream: error");}
-                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EndReached){output=false;handler.removeCallbacks(timeout);status.setText("Stream ended — reconnect");}
+                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EncounteredError){boolean hadOutput=output;output=false;handler.removeCallbacks(timeout);handler.post(()->{if(!active()||player!=p)return;if(hadOutput){stop();status.setText("Stream interrupted • tap Reconnect");state(device,"Last stream: interrupted");}else retryOther("Video failed");});}
+                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EndReached){boolean hadOutput=output;output=false;handler.removeCallbacks(timeout);handler.post(()->{if(!active()||player!=p)return;if(hadOutput){stop();status.setText("Stream ended — reconnect");}else retryOther("Stream ended before video");});}
                 });
                 org.videolan.libvlc.Media media=new org.videolan.libvlc.Media(lib,Uri.parse(stream));try{media.setHWDecoderEnabled(!software,false);p.setMedia(media);}finally{media.release();}
                 p.setVolume(mute?0:100);p.play();handler.postDelayed(timeout,22000);
-            }catch(Exception|LinkageError ex){stop();status.setText("Native decoder unavailable. Try the standard player.");}
+            }catch(Exception|LinkageError ex){stop();status.setText("Native decoder unavailable. Switching to standard player…");handler.post(()->{if(active()){localProfile().edit().putBoolean("standard_live_player",true).apply();showLive();}});}
         }
         void switchStream(){if(!active())return;String other=stream.equals(device.url)?substreamFor(device):device.url;if(!other.equals(stream)){stream=other;start();}}
         void switchDecoder(){if(active()){software=!software;start();}}
@@ -930,7 +937,7 @@ public class MainActivity extends Activity {
     private void stopPreviewPlayback(){handler.removeCallbacks(previewTick);for(PreviewCard c:previewCards)c.stop();}
     private void watchPreview(Device d){
         if(!canView(d))return;int index=devices.indexOf(d);if(index<0)return;
-        recorderFilter=recorderKey(d);selected=index;count=1;full=false;localProfile().edit().putBoolean("standard_live_player",false).apply();showLive();
+        recorderFilter=recorderKey(d);selected=index;count=1;full=false;localProfile().edit().putBoolean("standard_live_player",!d.verifiedStream.isEmpty()).apply();showLive();
     }
     private View previewCard(Device d){
         android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
@@ -1018,8 +1025,8 @@ public class MainActivity extends Activity {
                 final org.videolan.libvlc.MediaPlayer p=new org.videolan.libvlc.MediaPlayer(gridLibrary());player=p;p.attachViews(view,null,false,false);
                 p.setEventListener(event->{if(!active()||player!=p)return;
                     if(event.type==org.videolan.libvlc.MediaPlayer.Event.Vout){output=event.getVoutCount()>0;if(output){handler.removeCallbacks(timeout);status.setText(preview?"Video preview":"Video output • check picture");if(!preview)state(device,"Grid: video output");}else{status.setText("Waiting for video…");handler.removeCallbacks(timeout);handler.postDelayed(timeout,22000);}}
-                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EncounteredError){output=false;handler.removeCallbacks(timeout);status.setText(preview?"Preview unavailable • tap to open":"Stream failed • Expand to test");if(!preview)state(device,"Grid: stream error");}
-                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EndReached){output=false;handler.removeCallbacks(timeout);status.setText("Stream ended • reconnect");}
+                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EncounteredError){boolean hadOutput=output;output=false;handler.removeCallbacks(timeout);handler.post(()->{if(!active()||player!=p)return;if(hadOutput){stop();status.setText("Stream interrupted • reopen");}else timeout.run();});}
+                    else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EndReached){boolean hadOutput=output;output=false;handler.removeCallbacks(timeout);handler.post(()->{if(!active()||player!=p)return;if(hadOutput){stop();status.setText("Stream ended • reconnect");}else timeout.run();});}
                 });
                 org.videolan.libvlc.Media media=new org.videolan.libvlc.Media(gridLibrary(),Uri.parse(stream));
                 try{media.setHWDecoderEnabled(!preview&&localProfile().getBoolean("grid_hw_v1",false),false);p.setMedia(media);}finally{media.release();}
@@ -1121,7 +1128,7 @@ public class MainActivity extends Activity {
             work("Testing device server and RTSP video ports…",()->new boolean[]{Onvif.portReachable(host,sdk),Onvif.portReachable(host,p)},reachable->{
                 String status="Device server "+sdk+": "+(reachable[0]?"reachable":"not reachable")+"\nRTSP video "+p+": "+(reachable[1]?"reachable":"not reachable");
                 if(reachable[1]){
-                    new AlertDialog.Builder(this).setTitle("Recorder reachable").setMessage(status+"\n\nSave the configured channels and open live video. Individual camera pictures and device permissions will be checked during playback.").setPositiveButton("Add & view",(x,y)->importDirect(rows,-1)).setNeutralButton("Preview first",(x,y)->chooseDirectPreview(rows)).setNegativeButton("Close",null).show();
+                    new AlertDialog.Builder(this).setTitle("Recorder port reachable — video unverified").setMessage(status+"\n\nA reachable port does not confirm video or login. Preview an active channel first. You may save unchecked channels if your recorder needs the compatibility decoder.").setPositiveButton("Preview video",(x,y)->chooseDirectPreview(rows)).setNeutralButton("Save unchecked",(x,y)->importDirect(rows,-1)).setNegativeButton("Close",null).show();
                 }else{
                     new AlertDialog.Builder(this).setTitle("Video port not reachable").setMessage(status+"\n\n"+(reachable[0]?"The server port responds, but Android does not have the manufacturer SDK to play through that port. Check the actual RTSP port on the recorder.":"Check recorder address, firewall and LAN/VPN route.")).setPositiveButton("Edit connection",(x,y)->directRecorder(host,label,n,sdk,p,selectedBrand)).setNegativeButton("Close",null).show();
                 }
