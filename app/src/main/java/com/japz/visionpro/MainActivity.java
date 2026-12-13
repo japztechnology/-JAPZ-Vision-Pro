@@ -349,8 +349,39 @@ public class MainActivity extends Activity {
     }
     void quickCard(LinearLayout row,String glyph,String title,Runnable action){LinearLayout card=vertical();card.setGravity(Gravity.CENTER);card.setBackground(premium(false));card.setPadding(dp(4),dp(8),dp(4),dp(8));card.setContentDescription(title);card.addView(new LineIcon(glyph,GOLD),lp(dp(30),dp(30)));gap(card,7);TextView label=bold(title,12,WHITE);label.setGravity(Gravity.CENTER);card.addView(label);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(83),1);p.setMargins(dp(3),0,dp(3),0);row.addView(card,p);card.setOnClickListener(v->action.run());}
     void navigation(String active){gap(root,8);LinearLayout nav=horizontal();nav.setPadding(dp(5),dp(5),dp(5),dp(5));nav.setBackground(premium(false));String[] labels={"Devices","Events","Account"},icons={"⌂","◷","◎"};for(int i=0;i<labels.length;i++){String name=labels[i];boolean selectedTab=name.equals(active);LinearLayout item=vertical();item.setGravity(Gravity.CENTER);item.setBackground(selectedTab?premium(true):bg(0x00000000,0));item.setContentDescription(name);int color=selectedTab?BG:MUTED;item.addView(new LineIcon(icons[i],color),lp(dp(24),dp(24)));gap(item,3);TextView title=bold(name,12,color);title.setGravity(Gravity.CENTER);item.addView(title);nav.addView(item,new LinearLayout.LayoutParams(0,dp(54),1));item.setOnClickListener(v->{if(name.equals("Devices"))showHome();else if(name.equals("Events"))showEvents();else showAccount();});}root.addView(nav);}
-    void addMenu(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("JAPZ • Quick actions").setItems(new String[]{"＋  Add device","▣  Scan QR code","▤  Create new space","◎  Share to Family & Guests"},(a,b)->{if(b==0)addDeviceOptions();else if(b==1)scanQr();else if(b==2)createSpace();else showSharing();}).setNegativeButton("Close",null).show();}
-    void addDeviceOptions(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Add device").setItems(new String[]{"Online devices — scan Wi-Fi","Check NVR IP — routed LAN / VPN","DVR / NVR — ONVIF service","Direct NVR — Hikvision / HiLook / Dahua","IP camera / RTSP address","Remote access via VPN — setup help"},(a,b)->{if(b==0)discoverOnvif();else if(b==1)checkNvrIp();else if(b==2)onvifLogin("http://");else if(b==3)directRecorder("");else if(b==4)editDevice(-1);else remoteAccessHelp();}).setNegativeButton("Close",null).show();}
+    void addMenu(){addDeviceOptions();}
+    void addTile(LinearLayout list,android.app.Dialog dialog,String symbol,String title,String description,Runnable action){
+        LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(14),dp(16),dp(14),dp(16));row.setBackground(premium(false));
+        TextView emblem=bold(symbol,27,GOLD);emblem.setGravity(Gravity.CENTER);row.addView(emblem,lp(dp(44),dp(48)));
+        LinearLayout words=vertical();words.setPadding(dp(9),0,dp(6),0);words.addView(bold(title,17,WHITE));gap(words,3);words.addView(txt(description,12,MUTED));row.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(txt("›",24,GOLD));row.setFocusable(true);row.setContentDescription(title+". "+description);
+        row.setOnClickListener(v->{dialog.dismiss();if(masterOnly()&&signedIn())action.run();});
+        list.addView(row,lp(-1,-2));gap(list,10);
+    }
+    void addDeviceOptions(){
+        if(!masterOnly()||!signedIn())return;
+        android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout panel=vertical();panel.setBackgroundColor(BG);panel.setPadding(dp(16),dp(12),dp(16),dp(12));
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);
+        Button back=button("‹",dialog::dismiss);back.setContentDescription("Back");header.addView(back,lp(dp(44),dp(44)));
+        TextView title=bold("Add Device",23,WHITE);title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(brandIcon(44));panel.addView(header);gap(panel,14);
+        ScrollView sc=new ScrollView(this);sc.setFillViewport(false);LinearLayout list=vertical();sc.addView(list);panel.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+        list.addView(txt("Choose how to add your camera or recorder",14,MUTED));gap(list,16);
+        addTile(list,dialog,"▣","Scan QR code","Use the camera to scan the device label",this::startQrCamera);
+        addTile(list,dialog,"◎","Online devices","Find cameras and NVRs on your Wi-Fi",this::discoverOnvif);
+        addTile(list,dialog,"＋","IP address / port","Enter device IP, username and password",()->directRecorder(""));
+        addTile(list,dialog,"#","Serial number","Enter the serial printed on your device",this::manualSerial);
+        addTile(list,dialog,"▤","QR image","Choose a saved QR code from gallery",this::pickQrImage);
+        list.addView(txt("MORE OPTIONS",11,GOLD));gap(list,7);
+        addTile(list,dialog,"⚙","Advanced connection","ONVIF, manual RTSP, network test and VPN",this::advancedAdd);
+        addTile(list,dialog,"▤","Create new space","Organize your cameras into groups",this::createSpace);
+        addTile(list,dialog,"◎","Share devices","Family & Guests",this::showSharing);
+        dialog.setContentView(panel);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(BG);dialog.getWindow().setNavigationBarColor(BG);}
+    }
+    void advancedAdd(){
+        if(!masterOnly()||!signedIn())return;
+        new AlertDialog.Builder(this).setTitle("Advanced connection").setItems(new String[]{"Test device IP and ports","ONVIF connection (optional)","Manual RTSP stream URL","Remote VPN setup help","Manufacturer cloud / QR help"},(a,b)->{if(b==0)checkNvrIp();else if(b==1)onvifLogin("http://");else if(b==2)editDevice(-1);else if(b==3)remoteAccessHelp();else new AlertDialog.Builder(this).setTitle("Cloud connection").setMessage("Cloud pairing requires the manufacturer's approved SDK or API. This version can use local QR matching, LAN or VPN. It cannot bind a device to a manufacturer cloud account.").setPositiveButton("OK",null).show();}).setNegativeButton("Back",(a,b)->addDeviceOptions()).show();
+    }
     void showEvents(){if(!signedIn()){showLogin();return;}page="Events";replayUrl=null;live=false;full=false;reset();dashboardBackground();heading("Events","LOCAL ACTIVITY  /  THIS SESSION");LinearLayout bar=horizontal();rowButton(bar,"Refresh",this::showEvents);if(master())rowButton(bar,"Clear log",()->new AlertDialog.Builder(this).setTitle("Clear local activity?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->{events.clear();showEvents();}).show());root.addView(bar);gap(root,8);ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));list.addView(txt("Stream and connection activity • not motion detection alerts",12,MUTED));gap(list,8);if(events.isEmpty())menuLine(list,"No activity yet","Watch a camera or run a connection test",()->{});else for(String e:events){TextView t=txt(e,14,WHITE);t.setPadding(dp(12),dp(14),dp(12),dp(14));t.setBackground(bg(PANEL,0));list.addView(t);gap(list,7);}navigation("Events");}
     void menuLine(LinearLayout list,String name,String detail,Runnable action){LinearLayout row=horizontal();row.setPadding(dp(14),dp(13),dp(14),dp(13));row.setBackground(bg(PANEL,0xff38383c));LinearLayout words=vertical();words.addView(bold(name,16,WHITE));if(!detail.isEmpty())words.addView(txt(detail,12,MUTED));row.addView(words,new LinearLayout.LayoutParams(0,-2,1));row.addView(txt("›",25,GOLD));list.addView(row);gap(list,8);row.setOnClickListener(v->action.run());}
     void showAccount(){if(!signedIn()){showLogin();return;}page="Account";replayUrl=null;live=false;full=false;reset();dashboardBackground();heading(profileName(),(master()?"CUSTOMER ACCOUNT":"GUEST ACCOUNT")+"  •  JAPZ VISION PRO");ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -442,18 +473,20 @@ public class MainActivity extends Activity {
         EditText name=field(f,"Recorder name","Office NVR",model,InputType.TYPE_CLASS_TEXT);
         EditText ip=field(f,"Private NVR IP (LAN / VPN)","10.x.x.x",initial,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText service=field(f,"Device server / SDK port","8000",String.valueOf(servicePort),InputType.TYPE_CLASS_NUMBER);
-        EditText port=field(f,"RTSP video port","554",String.valueOf(videoPort),InputType.TYPE_CLASS_NUMBER);
-        brand.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){int last=brandIndex;public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){if(position!=last){service.setText(position==0?"8000":position==1?"37777":"554");last=position;}}public void onNothingSelected(android.widget.AdapterView<?> parent){}});
-        Button findPort=button("Find RTSP video port",()->{String host=ip.getText().toString().trim();if(!Onvif.privateIp(host)){toast("Enter the recorder private IP first.");return;}int preferred;try{preferred=Integer.parseInt(port.getText().toString());if(preferred<1||preferred>65535)throw new NumberFormatException();}catch(NumberFormatException ex){toast("Enter a valid video port.");return;}work("Checking RTSP protocol on the selected recorder…",()->Onvif.rtspPorts(host,preferred),ports->{if(ports.isEmpty()){new AlertDialog.Builder(this).setTitle("No confirmed RTSP service").setMessage("No standard RTSP response on the entered port, 554, 10554 or 8554. Check the recorder settings. Some recorders may still work with their exact stream URL.").setPositiveButton("OK",null).show();return;}String[] labels=new String[ports.size()];for(int i=0;i<ports.size();i++)labels[i]=String.valueOf(ports.get(i));new AlertDialog.Builder(this).setTitle("Select detected RTSP port").setItems(labels,(a,b)->port.setText(labels[b])).setNegativeButton("Close",null).show();});});f.addView(findPort,lp(-1,dp(48)));
-        EditText customMain=field(f,"Custom main path (other brands)","/live/{channel}","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        EditText customSub=field(f,"Custom sub path (optional)","/sub/{channel}","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        LinearLayout advanced=vertical();
+        EditText port=field(advanced,"Video port (RTSP)","554",String.valueOf(videoPort),InputType.TYPE_CLASS_NUMBER);
+        Button findPort=button("Find RTSP video port",()->{String host=ip.getText().toString().trim();if(!Onvif.privateIp(host)){toast("Enter the recorder private IP first.");return;}int preferred;try{preferred=Integer.parseInt(port.getText().toString());if(preferred<1||preferred>65535)throw new NumberFormatException();}catch(NumberFormatException ex){toast("Enter a valid video port.");return;}work("Checking RTSP protocol on the selected recorder…",()->Onvif.rtspPorts(host,preferred),ports->{if(ports.isEmpty()){new AlertDialog.Builder(this).setTitle("No confirmed RTSP service").setMessage("No standard RTSP response on the entered port, 554, 10554 or 8554. Check the recorder settings. Some recorders may still work with their exact stream URL.").setPositiveButton("OK",null).show();return;}String[] labels=new String[ports.size()];for(int i=0;i<ports.size();i++)labels[i]=String.valueOf(ports.get(i));new AlertDialog.Builder(this).setTitle("Select detected RTSP port").setItems(labels,(a,b)->port.setText(labels[b])).setNegativeButton("Close",null).show();});});advanced.addView(findPort,lp(-1,dp(48)));
+        EditText customMain=field(advanced,"Custom main path (other brands)","/live/{channel}","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        EditText customSub=field(advanced,"Custom sub path (optional)","/sub/{channel}","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText count=field(f,"Number of channels (1–64)","8",String.valueOf(channels),InputType.TYPE_CLASS_NUMBER);
         EditText user=field(f,"Device username","admin","admin",InputType.TYPE_CLASS_TEXT);
         EditText pw=field(f,"Device password","Password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         CheckBox eye=new CheckBox(this);eye.setText("Show password");eye.setTextColor(WHITE);eye.setOnCheckedChangeListener((v,on)->{pw.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));pw.setSelection(pw.length());});f.addView(eye);
-        f.addView(txt("Server port is tested for reachability only; native SDK login is not installed in Android. RTSP video uses its separate configured port (usually 554 or 10554). Use authorized LAN/VPN access. Preview before importing.",12,MUTED));
+        CheckBox more=new CheckBox(this);more.setText("Advanced video settings");more.setTextColor(GOLD);f.addView(more);f.addView(advanced);advanced.setVisibility(brandIndex==2||videoPort!=554?View.VISIBLE:View.GONE);more.setChecked(advanced.getVisibility()==View.VISIBLE);more.setOnCheckedChangeListener((v,on)->advanced.setVisibility(on?View.VISIBLE:View.GONE));
+        brand.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){int last=brandIndex;public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){if(position!=last){service.setText(position==0?"8000":position==1?"37777":"554");last=position;}if(position==2)more.setChecked(true);}public void onNothingSelected(android.widget.AdapterView<?> parent){}});
+        f.addView(txt("Use the NVR device login, not your JAPZ account. Video connects by RTSP; the server port is tested separately. ONVIF is not required.",12,MUTED));
         ScrollView sc=new ScrollView(this);sc.addView(f);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("Direct NVR connection").setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();d.show();
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Add by IP / Port").setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();d.show();
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String host=ip.getText().toString().trim(),un=user.getText().toString(),pass=pw.getText().toString(),label=name.getText().toString().trim();
             int p,n,sdk;
@@ -634,7 +667,16 @@ public class MainActivity extends Activity {
         return "Video could not start ("+error.getErrorCodeName()+"). Try another active channel or H.264 stream; check recorder credentials.";
     }
     static final int QR_IMAGE=73;
-    void scanQr(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Scan camera QR").setItems(new String[]{"Scan with camera","Choose QR image from gallery","Enter device serial number","Enter connection address manually","Discover cameras on Wi-Fi"},(d,w)->{if(w==0){try{new com.google.zxing.integration.android.IntentIntegrator(this).setCaptureActivity(QrCaptureActivity.class).setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE).setPrompt("Align camera QR in the frame").setBeepEnabled(false).setOrientationLocked(false).initiateScan();}catch(Exception e){toast("Camera scanner unavailable. Try a saved QR image.");}}else if(w==1){try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,QR_IMAGE);}catch(Exception e){toast("Image picker unavailable.");}}else if(w==2)manualSerial();else if(w==3)editDevice(-1);else discoverOnvif();}).setNegativeButton("Cancel",null).show();}
+    void scanQr(){startQrCamera();}
+    void startQrCamera(){
+        if(!masterOnly()||!signedIn())return;
+        try{new com.google.zxing.integration.android.IntentIntegrator(this).setCaptureActivity(QrCaptureActivity.class).setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE).setPrompt("Scan the QR code on your device").setBeepEnabled(false).setOrientationLocked(false).initiateScan();}
+        catch(Exception e){toast("Camera scanner unavailable. Choose a QR image instead.");}
+    }
+    void pickQrImage(){
+        if(!masterOnly()||!signedIn())return;
+        try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,QR_IMAGE);}catch(Exception e){toast("Image picker unavailable.");}
+    }
     String decodeQrImage(Uri uri)throws Exception{
         android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;
         try(java.io.InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new Exception();android.graphics.BitmapFactory.decodeStream(in,null,bounds);}
