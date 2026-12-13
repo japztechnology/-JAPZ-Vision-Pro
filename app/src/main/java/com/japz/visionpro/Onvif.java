@@ -57,6 +57,24 @@ final class Onvif {
         if(!privateIp(ip)||port<1||port>65535)return false;
         try(Socket socket=new Socket()){socket.connect(new InetSocketAddress(ip,port),2500);return true;}catch(IOException ignored){return false;}
     }
+    // Read-only, credential-free probe of one explicitly selected private recorder.
+    static List<Integer> rtspPorts(String ip,int preferred){
+        LinkedHashSet<Integer> candidates=new LinkedHashSet<>(Arrays.asList(preferred,554,10554,8554));
+        List<Integer> confirmed=new ArrayList<>();
+        if(!privateIp(ip))return confirmed;
+        for(int port:candidates){
+            if(port<1||port>65535)continue;
+            try(Socket sock=new Socket()){
+                sock.connect(new InetSocketAddress(ip,port),1100);sock.setSoTimeout(1300);
+                OutputStream out=sock.getOutputStream();
+                out.write(("OPTIONS rtsp://"+ip+":"+port+"/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: JAPZ-Vision-Pro\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.flush();
+                ByteArrayOutputStream line=new ByteArrayOutputStream();InputStream in=sock.getInputStream();
+                for(int i=0;i<256;i++){int ch=in.read();if(ch<0||ch==10)break;line.write(ch);}
+                if(line.toString("US-ASCII").matches("RTSP/1\\.[01] [1-5][0-9]{2}[^\\r\\n]*\\r?"))confirmed.add(port);
+            }catch(IOException ignored){}
+        }
+        return confirmed;
+    }
     static List<Integer> reachablePorts(String ip)throws Exception {
         if(!privateIp(ip))throw new IOException("Enter a private IPv4 address of your own NVR or camera.");
         List<Integer> ports=new ArrayList<>();

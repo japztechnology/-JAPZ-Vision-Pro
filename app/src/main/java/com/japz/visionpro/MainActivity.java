@@ -438,12 +438,15 @@ public class MainActivity extends Activity {
     void directRecorder(String initial,String model,int channels,int servicePort,int videoPort,int brandIndex){
         if(!masterOnly()||!signedIn())return;
         LinearLayout f=vertical();f.setPadding(dp(20),dp(8),dp(20),dp(10));
-        Spinner brand=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Hikvision / HiLook","Dahua"});brand.setAdapter(choices);brand.setSelection(brandIndex);f.addView(brand);
+        Spinner brand=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Hikvision / HiLook","Dahua / compatible CP Plus","Other recorder — custom RTSP"});brand.setAdapter(choices);brand.setSelection(brandIndex);f.addView(brand);
         EditText name=field(f,"Recorder name","Office NVR",model,InputType.TYPE_CLASS_TEXT);
         EditText ip=field(f,"Private NVR IP (LAN / VPN)","10.x.x.x",initial,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText service=field(f,"Device server / SDK port","8000",String.valueOf(servicePort),InputType.TYPE_CLASS_NUMBER);
         EditText port=field(f,"RTSP video port","554",String.valueOf(videoPort),InputType.TYPE_CLASS_NUMBER);
-        brand.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){int last=brandIndex;public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){if(position!=last){service.setText(position==0?"8000":"37777");last=position;}}public void onNothingSelected(android.widget.AdapterView<?> parent){}});
+        brand.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){int last=brandIndex;public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){if(position!=last){service.setText(position==0?"8000":position==1?"37777":"554");last=position;}}public void onNothingSelected(android.widget.AdapterView<?> parent){}});
+        Button findPort=button("Find RTSP video port",()->{String host=ip.getText().toString().trim();if(!Onvif.privateIp(host)){toast("Enter the recorder private IP first.");return;}int preferred;try{preferred=Integer.parseInt(port.getText().toString());if(preferred<1||preferred>65535)throw new NumberFormatException();}catch(NumberFormatException ex){toast("Enter a valid video port.");return;}work("Checking RTSP protocol on the selected recorder…",()->Onvif.rtspPorts(host,preferred),ports->{if(ports.isEmpty()){new AlertDialog.Builder(this).setTitle("No confirmed RTSP service").setMessage("No standard RTSP response on the entered port, 554, 10554 or 8554. Check the recorder settings. Some recorders may still work with their exact stream URL.").setPositiveButton("OK",null).show();return;}String[] labels=new String[ports.size()];for(int i=0;i<ports.size();i++)labels[i]=String.valueOf(ports.get(i));new AlertDialog.Builder(this).setTitle("Select detected RTSP port").setItems(labels,(a,b)->port.setText(labels[b])).setNegativeButton("Close",null).show();});});f.addView(findPort,lp(-1,dp(48)));
+        EditText customMain=field(f,"Custom main path (other brands)","/live/{channel}","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        EditText customSub=field(f,"Custom sub path (optional)","/sub/{channel}","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText count=field(f,"Number of channels (1–64)","8",String.valueOf(channels),InputType.TYPE_CLASS_NUMBER);
         EditText user=field(f,"Device username","admin","admin",InputType.TYPE_CLASS_TEXT);
         EditText pw=field(f,"Device password","Password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -457,13 +460,15 @@ public class MainActivity extends Activity {
             try{p=Integer.parseInt(port.getText().toString());sdk=Integer.parseInt(service.getText().toString());n=Integer.parseInt(count.getText().toString());if(p<1||p>65535||sdk<1||sdk>65535||n<1||n>64)throw new NumberFormatException();}
             catch(NumberFormatException e){toast("Enter valid server/video ports and channel count.");return;}
             if(!Onvif.privateIp(host)||un.isEmpty()||un.contains(":")||pass.isEmpty()){toast("Enter the private NVR IP and device credentials.");return;}
-            int selectedBrand=brand.getSelectedItemPosition();boolean hik=selectedBrand==0;String group=(label.isEmpty()?(hik?"Hikvision":"Dahua"):label)+" ("+host+")";
+            int selectedBrand=brand.getSelectedItemPosition();boolean hik=selectedBrand==0,custom=selectedBrand==2;String mainTemplate=customMain.getText().toString().trim(),subTemplate=customSub.getText().toString().trim();
+            if(custom&&(!validChannelPath(mainTemplate)||(!subTemplate.isEmpty()&&!validChannelPath(subTemplate))||(n>1&&!(mainTemplate.contains("{channel}")||mainTemplate.contains("{id}"))))){toast("Enter a valid recorder RTSP path starting with /; use {channel} or {id} for multiple channels.");return;}
+            String group=(label.isEmpty()?(hik?"Hikvision":custom?"Recorder":"Dahua"):label)+" ("+host+")";
             ArrayList<Device> rows=new ArrayList<>();
             String base="rtsp://"+host+":"+p,auth=Uri.encode(un)+":"+Uri.encode(pass)+"@"+host+":"+p;
             for(int i=1;i<=n;i++){
-                String main=hik?"/Streaming/channels/"+(i*100+1):"/cam/realmonitor?channel="+i+"&subtype=0";
-                String sub=hik?"/Streaming/channels/"+(i*100+2):"/cam/realmonitor?channel="+i+"&subtype=1";
-                Device row=new Device("Channel "+i,"rtsp://"+auth+main);row.sub=base+sub;row.group=group;rows.add(row);
+                String main=custom?channelPath(mainTemplate,i,false):hik?"/Streaming/channels/"+(i*100+1):"/cam/realmonitor?channel="+i+"&subtype=0";
+                String sub=custom?channelPath(subTemplate,i,true):hik?"/Streaming/channels/"+(i*100+2):"/cam/realmonitor?channel="+i+"&subtype=1";
+                Device row=new Device("Channel "+i,"rtsp://"+auth+main);row.sub=sub.isEmpty()?"":base+sub;row.group=group;rows.add(row);
             }
             pw.setText("");d.dismiss();
             work("Testing device server and RTSP video ports…",()->new boolean[]{Onvif.portReachable(host,sdk),Onvif.portReachable(host,p)},reachable->{
@@ -476,19 +481,26 @@ public class MainActivity extends Activity {
             });
         });
     }
+    boolean validChannelPath(String path){
+        if(path==null||!path.startsWith("/")||path.startsWith("//")||path.length()>512||path.matches(".*[\\s#\\\\].*"))return false;
+        String clean=path.replace("{channel}","1").replace("{id}","101");
+        if(clean.contains("{")||clean.contains("}"))return false;
+        try{Uri u=Uri.parse("rtsp://10.0.0.1:554"+clean);return validRtsp(u)&&"10.0.0.1".equals(u.getHost())&&u.getUserInfo()==null;}catch(Exception ex){return false;}
+    }
+    String channelPath(String path,int ch,boolean sub){return path.replace("{channel}",String.valueOf(ch)).replace("{id}",String.valueOf(ch*100+(sub?2:1)));}
     void chooseDirectPreview(ArrayList<Device> rows){
         if(!masterOnly()||!signedIn())return;
         String[] names=new String[rows.size()];for(int i=0;i<rows.size();i++)names[i]=rows.get(i).name;
         new AlertDialog.Builder(this).setTitle("Preview configured channels").setItems(names,(a,b)->directPreview(rows,b)).setNegativeButton("Close",null).show();
     }
-    void directPreview(ArrayList<Device> rows,int index){directPreview(rows,index,true);}
+    void directPreview(ArrayList<Device> rows,int index){directPreview(rows,index,!rows.get(index).sub.isEmpty());}
     void directPreview(ArrayList<Device> rows,int index,boolean substream){
         if(!masterOnly()||!signedIn())return;
         Device chosen=rows.get(index);
         LinearLayout f=vertical();f.setPadding(dp(16),dp(8),dp(16),dp(12));
         TextView state=txt("Connecting to "+(substream?"substream (H.264 recommended)":"main stream")+"…",13,GOLD);f.addView(state);
         f.addView(button(substream?"Try main stream":"Try substream",()->{}));
-        Button switchStream=(Button)f.getChildAt(f.getChildCount()-1);
+        Button switchStream=(Button)f.getChildAt(f.getChildCount()-1);if(chosen.sub.isEmpty())switchStream.setVisibility(View.GONE);
         PlayerView view=new PlayerView(this);view.setUseController(false);f.addView(view,lp(-1,dp(210)));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(chosen.name+" — live preview").setView(f).setNegativeButton("Close",null).setNeutralButton("Another channel",(a,b)->chooseDirectPreview(rows)).setPositiveButton("Import channels",(a,b)->importDirect(rows,index)).create();
         ExoPlayer player=new ExoPlayer.Builder(this).build();players.add(player);view.setPlayer(player);
