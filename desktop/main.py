@@ -18,7 +18,7 @@ import win32crypt
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.9"
+VERSION="10.10"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -477,11 +477,19 @@ class Login:
             try:ROOT.mkdir(parents=True,exist_ok=True);(ROOT/"desktop-setup-offered").touch()
             except OSError:pass
             if Path(sys.executable).resolve()!=target:
-                messagebox.showinfo("Desktop setup complete","JAPZ Vision Pro is saved and the desktop icon is ready. Opening the installed application now.",parent=self.root)
+                self.desktop_ready_dialog()
                 launch_executable([str(target)],target.parent)
                 self.exit_for_update()
-            else:messagebox.showinfo("Desktop setup complete","Your JAPZ Vision Pro desktop shortcut is ready.",parent=self.root)
+            else:self.desktop_ready_dialog()
         except Exception:messagebox.showerror("Desktop setup","Unable to create the desktop shortcut or copy the application. Check your Windows profile permissions.",parent=self.root)
+    def desktop_ready_dialog(self):
+        win=tk.Toplevel(self.root);win.title("JAPZ Vision Pro | Desktop setup");win.configure(bg="#0e1012");win.geometry("570x390");win.transient(self.root);win.grab_set()
+        brand_label(win,100,"#0e1012").pack(pady=(16,6))
+        tk.Label(win,text="Desktop Shortcut Ready",bg="#0e1012",fg=GOLD,font=("Segoe UI",21,"bold")).pack(pady=8)
+        tk.Label(win,text="JAPZ Vision Pro is saved in your Windows profile.\nDouble-click the desktop logo to open the app.",bg="#0e1012",fg=WHITE,font=("Segoe UI",12),justify="center").pack(pady=8)
+        tk.Label(win,text="Automatic updates supported",bg="#1f1b13",fg=GOLD,padx=18,pady=10).pack(pady=8)
+        ttk.Button(win,text="Open JAPZ Vision Pro",style="Auth.TButton",command=win.destroy).pack(fill="x",padx=48,pady=12)
+        self.root.wait_window(win)
     def render(self):
         for child in self.root.winfo_children():child.destroy()
         self.fields={};self.root.title("JAPZ Vision Pro | Secure sign in")
@@ -650,7 +658,7 @@ class App:
     def __init__(self,root,smoke=False,session=None,on_logout=None,updater=None):
         if not smoke and session is None:raise ValueError("Customer authentication required")
         self.root=root;self.session=session;self.on_logout=on_logout;self.updater=updater;self.closed=False;self.smoke=smoke;self.auth_events=queue.Queue();self.auth_checking=False;self.next_auth=time.monotonic()+45;self.store=session.store if session else STORE
-        root.title("JAPZ Vision Pro | Windows "+VERSION);root.geometry("1360x820");root.minsize(1040,640);root.configure(bg=BG)
+        root.title("JAPZ Vision Pro | Windows "+VERSION);root.geometry("1480x860");root.minsize(1120,680);root.configure(bg=BG)
         self.devices=[];self.storage_ok=True
         if not smoke:
             try:
@@ -658,7 +666,7 @@ class App:
                     if messagebox.askyesno("Import existing cameras","An older local camera library exists in this Windows profile. Import a copy into the signed-in account only if you are authorized to access these cameras?",parent=root):save(load(STORE),self.store)
                 self.devices=load(self.store)
             except Exception:self.storage_ok=False;messagebox.showerror("Secure storage","Could not read encrypted devices. No data will be overwritten.")
-        self.workers=[];self.tiles=[];self.full=False;self.update_queue=queue.Queue();self.checking=False;self.override=None;self.paused=False
+        self.workers=[];self.tiles=[];self.full=False;self.snapshots=0;self.started_at=time.monotonic();self.update_queue=queue.Queue();self.checking=False;self.override=None;self.paused=False
         self.view_path=self.store.with_name("view.json");self.view=view_defaults() if smoke else read_view(self.view_path)
         self.count=self.view["count"];self.page=self.view["page"];self.quality=self.view["quality"];self.rotate=self.view["rotate"];self.awake=self.view["awake"];self.next_rotate=time.monotonic()+max(1,self.rotate);self.events=deque(maxlen=500);self.stream_state={};self.selected_stream=None
         if self.awake and not smoke and not keep_awake(True):self.awake=False
@@ -668,20 +676,27 @@ class App:
         style.configure("Gold.TButton",background=GOLD,foreground=BG,font=("Segoe UI",10,"bold"))
         style.map("Gold.TButton",background=[("active","#f9df96")])
         style.configure("Selected.TButton",background="#5a4929",foreground=GOLD,font=("Segoe UI",10,"bold"))
-        self.top=tk.Frame(root,bg=PANEL);self.top.pack(fill="x",padx=16,pady=(14,10))
-        identity=tk.Frame(self.top,bg=PANEL);identity.pack(side="left",padx=16,pady=12)
-        brand_label(identity,62,PANEL).pack(side="left",padx=(0,12))
-        brand=tk.Frame(identity,bg=PANEL);brand.pack(side="left")
-        tk.Label(brand,text="JAPZ VISION PRO",fg=WHITE,bg=PANEL,font=("Segoe UI",19,"bold")).pack(anchor="w")
-        tk.Label(brand,text="VIDEO MANAGEMENT SYSTEM  /  WINDOWS",fg=GOLD,bg=PANEL,font=("Segoe UI",9)).pack(anchor="w")
-        self.clock=tk.Label(self.top,bg=PANEL,fg=WHITE,font=("Segoe UI",11));self.clock.pack(side="right",padx=18)
-        ttk.Button(self.top,text="Updates",command=lambda:self.check_updates(True)).pack(side="right",padx=8)
-        ttk.Button(self.top,text="Events",command=self.show_events).pack(side="right",padx=4)
-        ttk.Button(self.top,text="Monitoring settings",command=self.monitor_settings).pack(side="right",padx=4)
-        ttk.Button(self.top,text="Sign out",command=self.close).pack(side="right",padx=6)
-        tk.Label(self.top,text="CUSTOMER ACCESS",bg="#203a32",fg=LIVE,padx=10,pady=6,font=("Segoe UI",9,"bold")).pack(side="right",padx=6)
-        self.body=tk.Frame(root,bg=BG);self.body.pack(fill="both",expand=True,padx=16,pady=(0,14))
-        self.sidebar=tk.Frame(self.body,bg=PANEL,width=275);self.sidebar.pack(side="left",fill="y",padx=(0,12));self.sidebar.pack_propagate(False)
+        style.configure("Devices.Treeview",background="#101113",fieldbackground="#101113",foreground=WHITE,rowheight=25,borderwidth=0,font=("Segoe UI",10))
+        style.map("Devices.Treeview",background=[("selected","#554125")],foreground=[("selected",GOLD)])
+        self.top=tk.Frame(root,bg="#0e1012",highlightbackground="#85672d",highlightthickness=1);self.top.pack(fill="x",padx=8,pady=(8,5))
+        identity=tk.Frame(self.top,bg="#0e1012");identity.pack(side="left",padx=14,pady=6)
+        brand_label(identity,70,"#0e1012").pack(side="left",padx=(0,12))
+        brand=tk.Frame(identity,bg="#0e1012");brand.pack(side="left")
+        line=tk.Frame(brand,bg="#0e1012");line.pack(anchor="w")
+        tk.Label(line,text="JAPZ",fg=WHITE,bg="#0e1012",font=("Segoe UI",24,"bold italic")).pack(side="left")
+        tk.Label(line,text=" Vision Pro",fg=GOLD,bg="#0e1012",font=("Segoe UI",24,"bold italic")).pack(side="left")
+        tk.Label(brand,text="Professional Video Monitoring",fg=WHITE,bg="#0e1012",font=("Segoe UI",10,"italic")).pack(anchor="w")
+        self.clock=tk.Label(self.top,bg="#0e1012",fg=WHITE,font=("Segoe UI",10));self.clock.pack(side="right",padx=12)
+        ttk.Button(self.top,text="Sign out",command=self.close).pack(side="right",padx=8)
+        account=tk.Frame(self.top,bg="#0e1012");account.pack(side="right",padx=6)
+        tk.Label(account,text=("Customer"),bg="#0e1012",fg=WHITE,font=("Segoe UI",11,"bold")).pack(anchor="w")
+        tk.Label(account,text="Customer workspace",bg="#0e1012",fg=GOLD,font=("Segoe UI",9)).pack(anchor="w")
+        self.nav=tk.Frame(root,bg="#141416",highlightbackground="#85672d",highlightthickness=1);self.nav.pack(fill="x",padx=8,pady=(0,6))
+        for n,(label,fn) in enumerate([("Live view",self.reconnect_live),("Playback",self.replay),("Events",self.show_events),("Monitoring settings",self.monitor_settings),("Updates",lambda:self.check_updates(True))]):
+            self.nav.columnconfigure(n,weight=1)
+            ttk.Button(self.nav,text=label,style="Gold.TButton" if n==0 else "TButton",command=fn).grid(row=0,column=n,sticky="ew",padx=4,pady=4)
+        self.body=tk.Frame(root,bg=BG);self.body.pack(fill="both",expand=True,padx=8,pady=(0,6))
+        self.sidebar=tk.Frame(self.body,bg=PANEL,width=245,highlightbackground="#79602d",highlightthickness=1);self.sidebar.pack(side="left",fill="y",padx=(0,12));self.sidebar.pack_propagate(False)
         tk.Label(self.sidebar,text="Device manager",fg=WHITE,bg=PANEL,font=("Segoe UI",17,"bold")).pack(anchor="w",padx=16,pady=(18,2))
         self.library_count=tk.Label(self.sidebar,bg=PANEL,fg=MUTED,font=("Segoe UI",10));self.library_count.pack(anchor="w",padx=16,pady=(0,12))
         ttk.Button(self.sidebar,text="+  Add camera",style="Gold.TButton",command=self.edit).pack(fill="x",padx=14,pady=(0,10))
@@ -691,20 +706,31 @@ class App:
         entry.pack(fill="x",ipady=7,padx=14,pady=(5,10))
         library=tk.Frame(self.sidebar,bg=BG);library.pack(fill="both",expand=True,padx=14,pady=(0,10))
         scroll=ttk.Scrollbar(library,orient="vertical");scroll.pack(side="right",fill="y")
-        self.listbox=tk.Listbox(library,bg=BG,fg=WHITE,selectbackground="#59492c",selectforeground=GOLD,highlightthickness=0,borderwidth=0,font=("Segoe UI",11),exportselection=False,yscrollcommand=scroll.set)
-        self.listbox.pack(side="left",fill="both",expand=True,padx=6,pady=7);scroll.config(command=self.listbox.yview)
-        self.listbox.bind("<Double-Button-1>",lambda _:self.watch());self.listbox.bind("<<ListboxSelect>>",lambda _:self.selection_changed())
+        self.listbox=ttk.Treeview(library,show="tree",selectmode="browse",style="Devices.Treeview",yscrollcommand=scroll.set)
+        self.listbox.column("#0",width=190,minwidth=60,stretch=True)
+        self.listbox.pack(side="left",fill="both",expand=True,padx=3,pady=5);scroll.config(command=self.listbox.yview)
+        self.listbox.bind("<Double-Button-1>",lambda _:self.watch());self.listbox.bind("<<TreeviewSelect>>",lambda _:self.selection_changed())
         self.empty_library=tk.Label(library,text="No devices yet\nAdd your first camera",bg=BG,fg=MUTED,font=("Segoe UI",11),justify="center")
         self.action_buttons=[]
         actions=tk.Frame(self.sidebar,bg=PANEL);actions.pack(fill="x",padx=12,pady=(0,10))
         for idx,(label,fn) in enumerate([("Live view",self.watch),("Edit",self.edit_selected),("Remove",self.remove)]):
             b=ttk.Button(actions,text=label,command=fn);b.grid(row=0,column=idx,sticky="ew",padx=2);actions.columnconfigure(idx,weight=1);self.action_buttons.append(b)
         ttk.Button(self.sidebar,text="Recording playback",command=self.replay).pack(fill="x",padx=14,pady=(0,8))
-        tk.Label(self.sidebar,text="Encrypted local device storage",bg=PANEL,fg=MUTED,font=("Segoe UI",9)).pack(pady=(0,12))
+        statusbox=tk.Frame(self.sidebar,bg="#101113",highlightbackground="#80632d",highlightthickness=1);statusbox.pack(fill="x",padx=10,pady=(0,10))
+        tk.Label(statusbox,text="Device status",bg="#101113",fg=GOLD,font=("Segoe UI",12,"bold")).pack(anchor="w",padx=9,pady=(8,4))
+        self.device_status=tk.Label(statusbox,bg="#101113",fg=WHITE,justify="left",font=("Segoe UI",10));self.device_status.pack(anchor="w",padx=9,pady=(0,8))
+        tk.Label(self.sidebar,text="Encrypted local device storage",bg=PANEL,fg=MUTED,font=("Segoe UI",9)).pack(pady=(0,8))
+        self.inspector=tk.Frame(self.body,bg=PANEL,width=208,highlightbackground="#79602d",highlightthickness=1);self.inspector.pack(side="right",fill="y",padx=(6,0));self.inspector.pack_propagate(False)
+        tk.Label(self.inspector,text="Camera controls",bg=PANEL,fg=GOLD,font=("Segoe UI",13,"bold")).pack(anchor="w",padx=12,pady=(12,6))
+        self.selected_info=tk.Label(self.inspector,text="Select a live camera",bg="#101113",fg=WHITE,wraplength=180,justify="left",padx=10,pady=12);self.selected_info.pack(fill="x",padx=10,pady=6)
+        for label,fn in [("Capture snapshot",self.snapshot_selected),("Enlarge selected",self.watch_selected_stream),("Reconnect all",self.reconnect),("Stop monitoring",self.pause_grid),("Playback URL",self.replay),("Connection events",self.show_events),("Monitoring settings",self.monitor_settings)]:
+            ttk.Button(self.inspector,text=label,command=fn).pack(fill="x",padx=10,pady=3)
+        tk.Label(self.inspector,text="PTZ / NVR controls",bg=PANEL,fg=GOLD,font=("Segoe UI",11,"bold")).pack(anchor="w",padx=12,pady=(14,4))
+        tk.Label(self.inspector,text="Device-specific control is not yet supported in the Windows RTSP client.",bg=PANEL,fg=MUTED,wraplength=180,justify="left").pack(anchor="w",padx=12)
         self.right=tk.Frame(self.body,bg=BG);self.right.pack(side="left",fill="both",expand=True)
         self.heading=tk.Frame(self.right,bg=BG);self.heading.pack(fill="x",pady=(2,12))
         ht=tk.Frame(self.heading,bg=BG);ht.pack(side="left")
-        tk.Label(ht,text="Live monitoring",font=("Segoe UI",23,"bold"),fg=WHITE,bg=BG).pack(anchor="w")
+        tk.Label(ht,text="Live monitoring",font=("Segoe UI",18,"bold"),fg=WHITE,bg=BG).pack(anchor="w")
         tk.Label(ht,text="Monitor your authorized camera streams",font=("Segoe UI",10),fg=MUTED,bg=BG).pack(anchor="w")
         self.stats=tk.Label(self.heading,bg=PANEL,fg=LIVE,font=("Segoe UI",11,"bold"),padx=14,pady=12);self.stats.pack(side="right")
         self.toolbar=tk.Frame(self.right,bg=PANEL);self.toolbar.pack(fill="x",pady=(0,8))
@@ -712,12 +738,15 @@ class App:
         self.layout_buttons={}
         for n in LAYOUTS:
             b=ttk.Button(layouts,text=str(n),width=3,command=lambda n=n:self.layout(n));b.pack(side="left",padx=1);self.layout_buttons[n]=b
+        self.quality_choice=tk.StringVar(value=self.quality)
+        quality=ttk.Combobox(self.toolbar,textvariable=self.quality_choice,values=("auto","main","sub"),state="readonly",width=6);quality.pack(side="right",padx=6,pady=8)
+        quality.bind("<<ComboboxSelected>>",lambda _:self.change_quality())
         self.controls=tk.Frame(self.right,bg=BG);self.controls.pack(fill="x",pady=(0,8))
         self.range=tk.Label(self.controls,bg=BG,fg=MUTED,font=("Segoe UI",9));self.range.pack(side="left")
         for label,fn in [("Full screen",self.toggle),("Stop",self.pause_grid),("Reconnect",self.reconnect),("Next",lambda:self.shift(1)),("Previous",lambda:self.shift(-1))]:
             ttk.Button(self.controls,text=label,command=fn).pack(side="right",padx=(4,0))
         self.grid=tk.Frame(self.right,bg=BG);self.grid.pack(fill="both",expand=True)
-        self.footer=tk.Label(self.right,text="",bg=BG,fg=MUTED,font=("Segoe UI",9),anchor="w");self.footer.pack(fill="x",pady=(6,0))
+        self.footer=tk.Label(root,text="",bg="#15120c",fg=GOLD,font=("Segoe UI",10),anchor="w",padx=12,pady=8);self.footer.pack(fill="x",padx=8,pady=(0,6))
         self.refresh();self.start_grid();self.tick_id=root.after(100,self.tick);root.protocol("WM_DELETE_WINDOW",self.close);root.bind("<Escape>",lambda _:self.escape());root.bind("<F11>",lambda _:self.toggle())
         self.update_id=None
     def selection_changed(self):
@@ -727,16 +756,18 @@ class App:
         i=self.selected()
         if i is not None:self.edit(i)
     def refresh(self):
-        self.filtered=[];self.listbox.delete(0,"end");q=self.search.get().strip().casefold()
+        self.filtered=[];self.listbox.delete(*self.listbox.get_children());q=self.search.get().strip().casefold();groups={}
         for i,d in enumerate(self.devices):
             if q and q not in (d["name"]+" "+d.get("group","")).casefold():continue
-            self.filtered.append(i);self.listbox.insert("end","  "+d["name"]+("  /  "+d["group"] if d.get("group") else ""))
+            self.filtered.append(i);group=d.get("group") or "Ungrouped"
+            if group not in groups:groups[group]=self.listbox.insert("","end",text=group,open=True)
+            self.listbox.insert(groups[group],"end",iid="camera-"+str(i),text=d["name"])
         self.library_count.config(text=f"{len(self.devices)} saved cameras / {len(self.filtered)} shown")
         if self.filtered:self.empty_library.place_forget()
         else:self.empty_library.configure(text="No matching cameras" if q else "No devices yet\nAdd your first camera");self.empty_library.place(relx=.5,rely=.5,anchor="center")
         self.selection_changed()
     def selected(self):
-        sel=self.listbox.curselection();return self.filtered[sel[0]] if sel else None
+        sel=self.listbox.selection();return int(sel[0][7:]) if sel and sel[0].startswith("camera-") else None
     def persist(self,old):
         try: save(self.devices,self.store);return True
         except Exception: self.devices=old;messagebox.showerror("Save failed","Secure storage unavailable.");return False
@@ -773,8 +804,8 @@ class App:
         last=max(0,((len(self.devices)-1)//self.count)*self.count);self.page=max(0,min(last,self.page+d*self.count));self.start_grid()
     def toggle(self):
         self.full=not self.full;self.root.attributes("-fullscreen",self.full)
-        if self.full:self.top.pack_forget();self.sidebar.pack_forget();self.heading.pack_forget();self.toolbar.pack_forget()
-        else:self.top.pack(fill="x",padx=16,pady=(14,10),before=self.body);self.sidebar.pack(side="left",fill="y",padx=(0,12),before=self.right);self.heading.pack(fill="x",pady=(2,12),before=self.controls);self.toolbar.pack(fill="x",pady=(0,8),before=self.controls)
+        if self.full:self.top.pack_forget();self.nav.pack_forget();self.sidebar.pack_forget();self.inspector.pack_forget();self.heading.pack_forget();self.toolbar.pack_forget()
+        else:self.top.pack(fill="x",padx=8,pady=(8,5),before=self.body);self.nav.pack(fill="x",padx=8,pady=(0,6),before=self.body);self.sidebar.pack(side="left",fill="y",padx=(0,6),before=self.right);self.inspector.pack(side="right",fill="y",padx=(6,0),before=self.right);self.heading.pack(fill="x",pady=(2,12),before=self.controls);self.toolbar.pack(fill="x",pady=(0,8),before=self.controls)
     def escape(self):
         if self.full:self.toggle()
     def stop(self):
@@ -787,6 +818,19 @@ class App:
         if not url:return
         if not valid_rtsp(url):messagebox.showerror("Invalid URL","A valid RTSP playback URL is required.");return
         self.start_grid([{"name":"Recorder playback","url":url}])
+    def reconnect_live(self):
+        self.start_grid()
+    def change_quality(self):
+        self.quality=self.quality_choice.get();self.start_grid(self.override,paused=self.paused)
+    def snapshot_selected(self):
+        if self.selected_stream is None:messagebox.showinfo("Snapshot","Select a live camera tile first.",parent=self.root);return
+        self.snapshot(self.selected_stream)
+    def watch_selected_stream(self):
+        if self.selected_stream is None:messagebox.showinfo("Live view","Select a live camera tile first.",parent=self.root);return
+        for k,w in enumerate(self.workers):
+            if w is self.selected_stream:
+                if self.override is None:self.focus_camera(self.page+k)
+                return
     def reconnect(self):
         self.start_grid(self.override)
     def pause_grid(self):
@@ -822,7 +866,7 @@ class App:
             image.bind("<Button-1>",lambda _,w=w,panel=panel:self.select_stream(w,panel))
             image.bind("<Button-3>",lambda _,w=w:self.snapshot(w))
             if override is None:image.bind("<Double-Button-1>",lambda _,idx=idx:self.focus_camera(idx))
-        self.range.config(text=f"{len(items)} cameras / {self.count} CH / {self.quality.upper()}")
+        self.range.config(text=f"{len(items)} cameras / {self.count} CH / {self.quality.upper()}");self.quality_choice.set(self.quality)
         self.next_rotate=time.monotonic()+max(1,self.rotate)
         if override is None and not paused:self.save_view()
         self.footer.config(text="F11 Full screen   •   Double-click camera to enlarge   •   Right-click live view for snapshot   •   V"+VERSION)
@@ -861,7 +905,7 @@ class App:
         if frame is None:messagebox.showinfo("Snapshot","No frame available.");return
         path=filedialog.asksaveasfilename(defaultextension=".png",filetypes=[("PNG image","*.png")],initialfile="JAPZ_"+time.strftime("%Y%m%d_%H%M%S")+".png")
         if path:
-            try:Image.fromarray(frame).save(path)
+            try:Image.fromarray(frame).save(path);self.snapshots+=1
             except Exception:messagebox.showerror("Snapshot","Unable to save image.")
     def check_updates(self,manual=False):
         if self.updater:self.updater.check(manual);return
@@ -911,7 +955,12 @@ class App:
                     except Exception:self.auth_events.put(False)
                 threading.Thread(target=validate,daemon=True).start()
         self.clock.config(text=time.strftime("%d %b %Y  |  %H:%M:%S"))
-        live=sum(w.status=="Live" for w in self.workers);self.stats.config(text=f"{live} LIVE  /  {len(self.workers)-live} CONNECTING  /  {len(self.devices)} SAVED")
+        live=sum(w.status=="Live" for w in self.workers);self.stats.config(text=f"{live} LIVE  /  {len(self.workers)-live} RETRY")
+        self.device_status.config(text=f"Saved cameras   {len(self.devices)}\nLive on this page   {live}\nOther streams   {len(self.workers)-live}")
+        w=self.selected_stream
+        self.selected_info.config(text=(self.stream_state.get(w,("","Camera"))[1]+"\n"+w.status+"\n"+str(w.size[0])+" × "+str(w.size[1])+"  /  "+str(round(w.fps,1))+" fps") if w else "Select a live camera tile")
+        minutes=int((time.monotonic()-self.started_at)//60);awake="On" if self.awake else "Off"
+        self.footer.config(text=f"Snapshots: {self.snapshots}     |     Active streams: {live}/{len(self.workers)}     |     Auto reconnect: On     |     Sleep prevention: {awake}     |     Session uptime: {minutes//60}h {minutes%60}m     |     V{VERSION}")
         if self.rotate and not self.paused and self.override is None and len(self.devices)>self.count and time.monotonic()>=self.next_rotate:
             self.page=0 if self.page+self.count>=len(self.devices) else self.page+self.count;self.start_grid()
         try:
@@ -968,7 +1017,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.9")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.10")==version_tuple(VERSION)
         assert manifest_candidate({"tag":"windows-v10.7","asset":UPDATE_ASSET,"sha256":"a"*64})[0]==(10,7,0)
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
