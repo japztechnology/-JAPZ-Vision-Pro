@@ -15,10 +15,10 @@ import cv2
 from PIL import Image, ImageTk
 import win32crypt
 
-BG="#10151c"; PANEL="#1a222e"; GOLD="#e8c36a"; WHITE="#f5f5f5"; MUTED="#9ba9bc"; LINE="#344153"; LIVE="#72d7a5"
+BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.4"
+VERSION="10.5"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -316,7 +316,7 @@ def auth_error(error):
 class Login:
     def __init__(self,root,smoke=False):
         self.root=root;self.smoke=smoke;self.busy=False;self.events=queue.Queue();self.session=None;self.dashboard=None;self.mode="login";self.email=""
-        root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("1040x740");root.minsize(820,690)
+        root.title("JAPZ Vision Pro | Account access");root.configure(bg=BG);root.geometry("1280x780");root.minsize(960,690)
         root.protocol("WM_DELETE_WINDOW",self.close)
         self.render();self.poll_id=root.after(100,self.poll);self.updater=None if smoke else StartupUpdater(self)
         if not smoke and getattr(sys,"frozen",False) and Path(sys.executable).resolve()!=installed_exe().resolve() and not (ROOT/"desktop-setup-offered").exists():root.after(250,self.offer_desktop_setup)
@@ -345,23 +345,31 @@ class Login:
         style=ttk.Style(self.root);style.theme_use("clam")
         style.configure("Auth.TButton",background=GOLD,foreground=BG,borderwidth=0,padding=12,font=("Segoe UI",11,"bold"))
         style.map("Auth.TButton",background=[("active","#f8dc95"),("disabled","#70664e")])
-        outer=tk.Frame(self.root,bg=BG);outer.pack(fill="both",expand=True,padx=24,pady=24)
-        brand=tk.Frame(outer,bg="#141d28",width=355);brand.pack(side="left",fill="y");brand.pack_propagate(False)
-        brand_label(brand,144,"#141d28").pack(anchor="w",padx=28,pady=(34,14))
-        tk.Label(brand,text="JAPZ VISION PRO",fg=GOLD,bg="#141d28",font=("Segoe UI",17,"bold")).pack(anchor="w",padx=28)
-        tk.Label(brand,text="See everything.\nStay connected.",fg=WHITE,bg="#141d28",font=("Segoe UI",26,"bold"),justify="left",wraplength=290).pack(anchor="w",padx=28,pady=20)
-        tk.Label(brand,text="LIVE VIEW  /  PLAYBACK  /  DEVICES",fg=GOLD,bg="#141d28",font=("Segoe UI",10,"bold")).pack(anchor="w",padx=28,pady=8)
-        tk.Label(brand,text="WINDOWS  /  CUSTOMER ACCESS\nSame account as the mobile app",fg=MUTED,bg="#141d28",justify="left",font=("Segoe UI",11),wraplength=260).pack(anchor="w",padx=28,pady=10)
-        card=tk.Frame(outer,bg=PANEL);card.pack(side="left",fill="both",expand=True)
-        form=tk.Frame(card,bg=PANEL);form.pack(fill="both",expand=True,padx=32,pady=20)
+        mast=tk.Frame(self.root,bg="#151515",highlightbackground="#5c4721",highlightthickness=1);mast.pack(fill="x",padx=16,pady=(12,0))
+        brand_label(mast,40,"#151515").pack(side="left",padx=10,pady=6)
+        tk.Label(mast,text="JAPZ Vision Pro",bg="#151515",fg=WHITE,font=("Segoe UI",15,"bold")).pack(side="left")
+        tk.Label(mast,text="PROFESSIONAL VIDEO MONITORING",bg="#151515",fg=GOLD,font=("Segoe UI",10)).pack(side="right",padx=14)
+        outer=tk.Frame(self.root,bg=BG);outer.pack(fill="both",expand=True,padx=16,pady=(8,16))
+        outer.columnconfigure(0,weight=3,minsize=420);outer.columnconfigure(1,weight=2,minsize=390);outer.rowconfigure(0,weight=1)
+        hero=tk.Frame(outer,bg="#090909",highlightbackground="#53411d",highlightthickness=1);hero.grid(row=0,column=0,sticky="nsew",padx=(0,10))
+        features=tk.Frame(hero,bg="#090909");features.pack(side="left",fill="y",padx=(16,6),pady=24)
+        for title,description in [("Live View","Real-time camera feeds"),("Playback","Recorder RTSP playback"),("Devices","Manage your cameras"),("24/7 Monitoring","Automatic reconnect")]:
+            item=tk.Frame(features,bg="#151515",highlightbackground="#655126",highlightthickness=1);item.pack(fill="x",pady=9)
+            tk.Label(item,text=title,bg="#151515",fg=GOLD,font=("Segoe UI",12,"bold")).pack(anchor="w",padx=10,pady=(10,2))
+            tk.Label(item,text=description,bg="#151515",fg=MUTED,font=("Segoe UI",9),wraplength=135,justify="left").pack(anchor="w",padx=10,pady=(0,10))
+        centerpiece=tk.Frame(hero,bg="#090909");centerpiece.pack(side="left",fill="both",expand=True,padx=6)
+        logo=brand_label(centerpiece,340,"#090909");logo.pack(expand=True)
+        tk.Label(centerpiece,text="SECURE VIDEO MONITORING",bg="#090909",fg=GOLD,font=("Segoe UI",10,"bold")).pack(pady=(0,20))
+        card=tk.Frame(outer,bg=PANEL,highlightbackground="#9a7532",highlightthickness=1);card.grid(row=0,column=1,sticky="nsew")
+        form=tk.Frame(card,bg=PANEL);form.pack(fill="both",expand=True,padx=25,pady=16)
         mode=self.mode
         heading={"login":"Welcome back","forgot":"Reset password","reset":"Verify security code","register":"Create account","resend":"Verify email"}[mode]
-        tk.Label(form,text="PRIVATE CUSTOMER ACCESS",bg=PANEL,fg=GOLD,font=("Segoe UI",10,"bold")).pack(anchor="w",pady=(6,8))
-        tk.Label(form,text=heading,bg=PANEL,fg=WHITE,font=("Segoe UI",28,"bold")).pack(anchor="w")
+        tk.Label(form,text="JAPZ Vision Pro",bg=PANEL,fg=GOLD,font=("Segoe UI",23,"bold")).pack(anchor="w",pady=(2,4))
+        tk.Label(form,text=heading,bg=PANEL,fg=WHITE,font=("Segoe UI",20,"bold")).pack(anchor="w")
         tk.Label(form,text="Use your JAPZ customer account",bg=PANEL,fg=MUTED,font=("Segoe UI",11)).pack(anchor="w",pady=(2,12))
         def field(key,label,value="",secret=False):
             tk.Label(form,text=label,bg=PANEL,fg=GOLD,font=("Segoe UI",10)).pack(anchor="w",pady=(6,2))
-            row=tk.Frame(form,bg=BG);row.pack(fill="x")
+            row=tk.Frame(form,bg=BG,highlightbackground="#77684d",highlightthickness=1);row.pack(fill="x")
             e=tk.Entry(row,bg=BG,fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",12),show="*" if secret else "")
             e.pack(side="left",fill="x",expand=True,ipady=7,padx=8);e.insert(0,value);self.fields[key]=e
             if secret:
@@ -378,6 +386,7 @@ class Login:
         links=tk.Frame(form,bg=PANEL);links.pack(fill="x",pady=8)
         for label,target in ([("Forgot password?","forgot"),("Create account","register"),("Resend verification","resend")] if mode=="login" else [("Back to sign in","login")]):
             tk.Button(links,text=label,command=lambda target=target:self.switch(target),bg=PANEL,fg=GOLD,activebackground=PANEL,activeforeground=WHITE,relief="flat",cursor="hand2",font=("Segoe UI",9)).pack(side="left")
+        tk.Label(form,text="Same customer account on mobile and Windows",bg="#24211a",fg=WHITE,font=("Segoe UI",10),wraplength=320,padx=10,pady=10).pack(fill="x",pady=4)
         tk.Label(form,text="Windows V"+VERSION,bg=PANEL,fg=MUTED,font=("Segoe UI",9)).pack(anchor="w")
         tools=tk.Frame(form,bg=PANEL);tools.pack(fill="x")
         tk.Button(tools,text="Check for updates",command=lambda:self.updater.check(True) if self.updater else None,bg=PANEL,fg=GOLD,relief="flat").pack(side="left")
@@ -458,8 +467,8 @@ class App:
         self.count=self.view["count"];self.page=self.view["page"];self.quality=self.view["quality"];self.rotate=self.view["rotate"];self.awake=self.view["awake"];self.next_rotate=time.monotonic()+max(1,self.rotate);self.events=deque(maxlen=500);self.stream_state={};self.selected_stream=None
         if self.awake and not smoke and not keep_awake(True):self.awake=False
         style=ttk.Style(root);style.theme_use("clam")
-        style.configure("TButton",padding=(10,8),background="#263343",foreground=WHITE,borderwidth=0,relief="flat",font=("Segoe UI",10))
-        style.map("TButton",background=[("active","#3a4a60"),("disabled","#18212c")],foreground=[("disabled",MUTED)])
+        style.configure("TButton",padding=(10,8),background="#282623",foreground=WHITE,borderwidth=0,relief="flat",font=("Segoe UI",10))
+        style.map("TButton",background=[("active","#403a30"),("disabled","#18212c")],foreground=[("disabled",MUTED)])
         style.configure("Gold.TButton",background=GOLD,foreground=BG,font=("Segoe UI",10,"bold"))
         style.map("Gold.TButton",background=[("active","#f9df96")])
         style.configure("Selected.TButton",background="#5a4929",foreground=GOLD,font=("Segoe UI",10,"bold"))
@@ -603,14 +612,14 @@ class App:
             status=tk.Label(bar,text="STOPPED" if paused else "CONNECTING" if d else "READY",bg=PANEL,fg=MUTED,font=("Segoe UI",8 if self.count>16 else 9));status.pack(side="right",padx=3)
             tk.Label(bar,text=d["name"] if d else "Unassigned",fg=WHITE if d else MUTED,bg=PANEL,font=("Segoe UI",10,"bold")).pack(side="left")
             if not d or paused:
-                empty=tk.Frame(panel,bg="#0f1722");empty.pack(fill="both",expand=True,padx=1,pady=(0,1))
-                center=tk.Frame(empty,bg="#0f1722");center.place(relx=.5,rely=.5,anchor="center")
-                tk.Label(center,text="▣",fg="#53657a",bg="#0f1722",font=("Segoe UI Symbol",24)).pack()
-                tk.Label(center,text="Monitoring paused" if paused and d else "No camera assigned",fg=MUTED,bg="#0f1722",font=("Segoe UI",10)).pack(pady=4)
+                empty=tk.Frame(panel,bg="#101010");empty.pack(fill="both",expand=True,padx=1,pady=(0,1))
+                center=tk.Frame(empty,bg="#101010");center.place(relx=.5,rely=.5,anchor="center")
+                tk.Label(center,text="▣",fg="#53657a",bg="#101010",font=("Segoe UI Symbol",24)).pack()
+                tk.Label(center,text="Monitoring paused" if paused and d else "No camera assigned",fg=MUTED,bg="#101010",font=("Segoe UI",10)).pack(pady=4)
                 if self.count<=4 and not d:ttk.Button(center,text="+ Add camera",command=self.edit).pack(pady=6)
                 if self.count<=4 and paused and d:ttk.Button(center,text="Resume",command=self.reconnect).pack(pady=6)
                 continue
-            image=tk.Label(panel,bg="#080c11",text="Connecting to camera…",fg=MUTED,compound="center");image.pack(fill="both",expand=True)
+            image=tk.Label(panel,bg="#080808",text="Connecting to camera…",fg=MUTED,compound="center");image.pack(fill="both",expand=True)
             url=d["url"] if self.quality=="main" or (self.quality=="auto" and self.count==1) else (d.get("sub") or d["url"])
             size=(320,180) if self.count>16 else (640,360) if self.count>4 else (1280,720)
             w=Stream(url,size,min(k*.12,8));self.workers.append(w);self.tiles.append((w,image,status));self.stream_state[w]=("Connecting",d["name"])
@@ -755,7 +764,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.4")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.5")==version_tuple(VERSION)
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             target=Path(sys.executable).resolve();link=create_shortcut(target,folder)
