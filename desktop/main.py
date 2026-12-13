@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
-import json, threading, time, queue, uuid, re, urllib.request, webbrowser, hashlib, sys, subprocess, shutil, ctypes
+import json, threading, time, queue, uuid, re, urllib.request, webbrowser, hashlib, sys, subprocess, shutil, ctypes, http.client
 from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,7 +19,7 @@ import onvif_local
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.14"
+VERSION="10.15"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -192,11 +192,12 @@ def check_release():
 def valid_download_host(url):
     final=urlsplit(url)
     return final.scheme=="https" and final.hostname in ("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com") and final.username is None and final.password is None
-def read_update_asset(url,limit,output=None):
+def read_update_asset(url,limit,output=None,native=False):
     if not valid_download_host(url):raise ValueError("Invalid download URL")
     req=urllib.request.Request(url,headers={"User-Agent":"JAPZ-Vision-Pro-Windows/"+VERSION,"Accept-Encoding":"identity"})
     digest=hashlib.sha256()
     try:
+        if native:raise OSError("Retry with native Windows download")
         with urllib.request.urlopen(req,timeout=45) as response:
             if not valid_download_host(response.geturl()):raise ValueError("Unexpected download host")
             total=0;chunks=[]
@@ -210,7 +211,7 @@ def read_update_asset(url,limit,output=None):
                 else:output.write(chunk)
             if not total:raise ValueError("Empty download")
         return b"".join(chunks) if output is None else digest.hexdigest()
-    except (OSError,ValueError) as e:
+    except (OSError,ValueError,http.client.HTTPException) as e:
         update_log("Python asset download failed: "+type(e).__name__+"; trying Windows curl")
         if output is not None:output.seek(0);output.truncate()
         import tempfile
@@ -252,8 +253,10 @@ def download_update(tag,url,destination):
     target=Path(destination);temp=target.with_name(target.name+"."+uuid.uuid4().hex+".part")
     try:
         with temp.open("xb") as f:actual=read_update_asset(url,250*1024*1024,f)
-        if actual!=expected:raise ValueError("Checksum mismatch")
-        if file_digest(temp)!=expected:raise ValueError("Written file checksum mismatch")
+        if actual!=expected or file_digest(temp)!=expected:
+            update_log("Downloaded file did not match published SHA-256; retrying via Windows curl")
+            with temp.open("wb") as f:actual=read_update_asset(url,250*1024*1024,f,native=True)
+            if actual!=expected or file_digest(temp)!=expected:raise ValueError("Checksum mismatch after retry; update not installed")
         os.replace(temp,target)
         return str(target)
     finally:
@@ -394,7 +397,7 @@ class StartupUpdater:
                     self.login.exit_for_update();return
                 except Exception as e:update_log("Updater launch failed: "+str(e));messagebox.showerror("Update","Unable to start verified updater. See update.log in your JAPZ data folder.",parent=self.parent())
             else:
-                if messagebox.askyesno("Update failed","Could not download or verify the update. Details: "+str(ROOT/"update.log")+"\n\nOpen update diagnostics?",parent=self.parent()):
+                if messagebox.askyesno("Update failed","Could not download or verify the update ("+str(result)+"). Details: "+str(ROOT/"update.log")+"\n\nOpen update diagnostics?",parent=self.parent()):
                     try:os.startfile(str(ROOT/"update.log"))
                     except OSError:pass
         except queue.Empty:pass
@@ -410,7 +413,7 @@ class StartupUpdater:
         self.progress.protocol("WM_DELETE_WINDOW",lambda:None)
         def worker():
             try:self.events.put(("ready",True,stage_update(tag,url)))
-            except Exception as e:update_log("Download failed: "+type(e).__name__+" "+str(e));self.events.put(("failure",True,None))
+            except Exception as e:update_log("Download failed: "+type(e).__name__+" "+str(e));self.events.put(("failure",True,type(e).__name__))
         threading.Thread(target=worker,daemon=True).start()
     def stop(self):
         self.closed=True
@@ -804,7 +807,22 @@ class DiscoveryWizard:
             if key in ("ip","port") and device and device.get("kind")!="Candidate":e.config(state="readonly",readonlybackground=PANEL)
             if key=="password":
                 ttk.Button(line,text="Show / hide",command=lambda e=e:e.config(show="" if e.cget("show") else "*")).pack(side="right",padx=5)
-        self.action("Back",self.show_scan,side="left");self.action("Connect & load channels",self.load_channels,True);self.status.config(text="Device authentication is required before loading profiles.")
+        self.action("Back",self.show_scan,side="left");self.action("Direct RTSP (Hikvision / Dahua)",self.vendor_connect,side="left");self.action("Connect & load channels",self.load_channels,True);self.status.config(text="Use ONVIF, or Direct RTSP for supported recorders.")
+    def vendor_connect(self):
+        if self.busy:return
+        data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
+        if not ip or not data["username"].strip() or not data["password"]:self.status.config(text="Enter device IP, username and password first.");return
+        from tkinter import simpledialog
+        brand=simpledialog.askstring("Recorder brand","Enter Hikvision or Dahua (only if this is your recorder brand).",parent=self.win)
+        if not brand:return
+        brand=brand.strip().title()
+        if brand not in ("Hikvision","Dahua"):self.status.config(text="Use Manual RTSP for another brand.");return
+        port=simpledialog.askinteger("RTSP port","Enter the configured RTSP port.",initialvalue=554,minvalue=1,maxvalue=65535,parent=self.win)
+        if port is None:return
+        count=simpledialog.askinteger("Recorder channels","Enter the number of recorder channels.",initialvalue=1,minvalue=1,maxvalue=64,parent=self.win)
+        if count is None:return
+        self.rows=onvif_local.vendor_profiles(ip,port,brand,count,data["username"].strip(),data["password"]);self.verified=set()
+        self.entries["password"].delete(0,"end");self.channels();self.status.config(text="These are configured channel addresses, not discovered channels. Preview a live stream to verify credentials and access.")
     def load_channels(self):
         if self.busy:return
         data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
@@ -816,7 +834,14 @@ class DiscoveryWizard:
         self.entries["password"].delete(0,"end")
         def work():
             try:self.events.put(("channels",onvif_local.profiles(device,data["username"].strip(),data["password"],self.cancel)))
-            except Exception:self.events.put(("error","Cannot load channels. Verify the device login, ONVIF permission, service port and device clock. Media1 support is required."))
+            except HTTPError as e:
+                detail="ONVIF HTTP "+str(e.code)+". "
+                if e.code in (401,403):detail+="Check the separate ONVIF user and permissions. Do not keep retrying an incorrect password."
+                elif e.code in (404,405):detail+="Check the ONVIF service port and URL."
+                else:detail+="Check recorder ONVIF support and time settings."
+                self.events.put(("error",detail+" Direct RTSP is available."))
+            except (TimeoutError,OSError):self.events.put(("error","ONVIF connection timed out or was refused. Verify the service port and routing. Try Direct RTSP."))
+            except Exception:self.events.put(("error","ONVIF Media1 or profile access failed. Verify ONVIF permissions, clock and support, or try Direct RTSP."))
         threading.Thread(target=work,daemon=True).start()
     def channels(self):
         self.clear()
@@ -1260,7 +1285,7 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.14")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.15")==version_tuple(VERSION)
         assert checksum_from_text("\ufeff"+ "a"*64+"  "+UPDATE_ASSET)=="a"*64
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
         assert onvif_local.local_ip("8.8.8.8") is None

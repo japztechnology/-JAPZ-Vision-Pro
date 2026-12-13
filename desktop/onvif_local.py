@@ -161,6 +161,18 @@ def stream_url(uri,ip,username,password):
     port=u.port or 554
     if not 1<=port<=65535:raise ValueError("Invalid RTSP port")
     return urlunsplit(("rtsp",quote(username,safe="")+":"+quote(password,safe="")+"@"+ip+":"+str(port),u.path,u.query,""))
+def vendor_profiles(ip,port,brand,count,username,password):
+    if not local_ip(ip) or not 1<=port<=65535 or not 1<=count<=64 or brand not in ("Hikvision","Dahua"):
+        raise ValueError("Invalid recorder settings")
+    rows=[]
+    for ch in range(1,count+1):
+        if brand=="Hikvision":
+            main="/Streaming/channels/"+str(ch*100+1);sub="/Streaming/channels/"+str(ch*100+2)
+        else:
+            main="/cam/realmonitor?channel="+str(ch)+"&subtype=0";sub="/cam/realmonitor?channel="+str(ch)+"&subtype=1"
+        base="rtsp://"+ip+":"+str(port)
+        rows.append({"name":"Channel "+str(ch),"group":brand+" ("+ip+")","url":stream_url(base+main,ip,username,password),"sub":stream_url(base+sub,ip,username,password),"source":str(ch),"resolution":"Preview to verify","ip":ip,"manufacturer":brand})
+    return rows
 def profiles(device,username,password,cancel):
     ip=device["ip"];endpoint=device["endpoint"];safe_endpoint(endpoint,ip)
     info={}

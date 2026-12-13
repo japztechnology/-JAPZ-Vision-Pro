@@ -31,4 +31,11 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(rows[0]["kind"],"Candidate")
             self.assertIsNone(probe.call_args.args[1])
         with self.assertRaises(ValueError):o.check_device_ip("8.8.8.8",threading.Event())
+    def test_vendor_profiles(self):
+        rows=o.vendor_profiles("10.255.254.91",554,"Hikvision",2,"user","p@ss")
+        self.assertTrue(rows[1]["url"].endswith("/Streaming/channels/201"))
+        self.assertTrue(rows[1]["sub"].endswith("/Streaming/channels/202"))
+        rows=o.vendor_profiles("10.255.254.91",554,"Dahua",1,"user","p@ss")
+        self.assertTrue(rows[0]["url"].endswith("channel=1&subtype=0"))
+        with self.assertRaises(ValueError):o.vendor_profiles("8.8.8.8",554,"Dahua",1,"u","p")
 if __name__=="__main__":unittest.main()
