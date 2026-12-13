@@ -722,8 +722,8 @@ public class MainActivity extends Activity {
     private final class InlineLive {
         final Device device;final org.videolan.libvlc.util.VLCVideoLayout view;final TextView status;final Button quality,decoder;
         org.videolan.libvlc.LibVLC lib;org.videolan.libvlc.MediaPlayer player;String stream;boolean software=true,output=false;
-        final Runnable timeout=()->{if(active()&&!output){status.setText("No confirmed video output. Check channel, login and network.");state(device,"No video output");}};
-        InlineLive(Device d,org.videolan.libvlc.util.VLCVideoLayout v,TextView st,Button q,Button de){device=d;view=v;status=st;quality=q;decoder=de;stream="sub".equals(localProfile().getString(liveQualityKey(d),"main"))?substreamFor(d):d.url;}
+        final Runnable timeout;
+        InlineLive(Device d,org.videolan.libvlc.util.VLCVideoLayout v,TextView st,Button q,Button de){device=d;view=v;status=st;quality=q;decoder=de;stream="sub".equals(localProfile().getString(liveQualityKey(d),"main"))?substreamFor(d):d.url;timeout=()->{if(active()&&!output){status.setText("No confirmed video output. Check channel, login and network.");state(device,"No video output");}};}
         boolean active(){return inlineLive==this&&canView(device)&&view.isAttachedToWindow()&&!isFinishing()&&!isDestroyed();}
         void stop(){handler.removeCallbacks(timeout);output=false;org.videolan.libvlc.MediaPlayer p=player;player=null;if(p!=null){try{p.setEventListener(null);p.stop();}catch(Exception ignored){}try{p.detachViews();}catch(Exception ignored){}try{p.release();}catch(Exception ignored){}}org.videolan.libvlc.LibVLC l=lib;lib=null;if(l!=null)try{l.release();}catch(Exception ignored){}}
         void close(){stop();}
