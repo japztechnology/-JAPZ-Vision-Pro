@@ -18,7 +18,7 @@ import win32crypt
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.8"
+VERSION="10.9"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -121,22 +121,57 @@ def update_log(message):
         if log.exists() and log.stat().st_size>524288:log.unlink()
         with log.open("a",encoding="utf-8") as f:f.write(time.strftime("%Y-%m-%d %H:%M:%S")+" V"+VERSION+" "+str(message)[:500]+"\n")
     except OSError:pass
+UPDATE_MANIFEST="https://raw.githubusercontent.com/"+REPO+"/windows-update-channel/windows-update.json"
+RELEASE_API="https://api.github.com/repos/"+REPO+"/releases?per_page=100"
+def metadata(url,limit):
+    headers={"User-Agent":"JAPZ-Vision-Pro-Windows/"+VERSION,"Accept":"application/json","Cache-Control":"no-cache"}
+    try:
+        req=urllib.request.Request(url,headers=headers)
+        with urllib.request.urlopen(req,timeout=12) as response:
+            final=urlsplit(response.geturl());expected=urlsplit(url)
+            if final.scheme!="https" or final.hostname!=expected.hostname or final.path!=expected.path:raise ValueError("Unexpected metadata URL")
+            raw=response.read(limit+1)
+    except Exception as first:
+        update_log("Python HTTPS failed: "+type(first).__name__+" "+str(first))
+        # Windows native HTTPS fallback; never disable TLS verification.
+        import pythoncom
+        import win32com.client
+        pythoncom.CoInitialize()
+        try:
+            client=win32com.client.Dispatch("WinHttp.WinHttpRequest.5.1")
+            client.SetTimeouts(10000,10000,10000,15000)
+            client.Open("GET",url,False)
+            for key,value in headers.items():client.SetRequestHeader(key,value)
+            client.Send()
+            if client.Status!=200:raise OSError("Windows HTTP "+str(client.Status))
+            raw=bytes(client.ResponseBody)
+        finally:pythoncom.CoUninitialize()
+    if not raw or len(raw)>limit:raise ValueError("Invalid metadata length")
+    return json.loads(raw)
+def manifest_candidate(data):
+    if not isinstance(data,dict):raise ValueError("Invalid Windows update manifest")
+    tag=data.get("tag","");digest=data.get("sha256","")
+    v=version_tuple(tag) if isinstance(tag,str) else None
+    if v is None or not tag.startswith("windows-v") or data.get("asset")!=UPDATE_ASSET or not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest):raise ValueError("Invalid Windows release entry")
+    return v,tag,"https://github.com/"+REPO+"/releases/download/"+tag+"/"+UPDATE_ASSET
 def check_release():
-    endpoint="https://api.github.com/repos/"+REPO+"/releases?per_page=100"
-    req=urllib.request.Request(endpoint,headers={"User-Agent":"JAPZ-Vision-Pro-Windows/"+VERSION,"Accept":"application/vnd.github+json","Cache-Control":"no-cache"})
-    with urllib.request.urlopen(req,timeout=20) as response:
-        if response.geturl()!=endpoint:raise ValueError("Unexpected URL")
-        raw=response.read(4194305)
-    if len(raw)>4194304:raise ValueError("Response too large")
     candidates=[]
-    for data in json.loads(raw):
-        tag=data["tag_name"];v=version_tuple(tag)
-        if v is None or data.get("draft") or data.get("prerelease"):continue
-        expected="https://github.com/"+REPO+"/releases/download/"+tag+"/"+UPDATE_ASSET
-        if any(a.get("name")==UPDATE_ASSET and a.get("browser_download_url")==expected for a in data.get("assets",[])):candidates.append((v,tag,expected))
-    if not candidates:update_log("No Windows release with compatible asset found");return ("missing","","")
-    v,tag,url=max(candidates)
-    update_log("Latest Windows release: "+tag)
+    try:
+        candidates.append(manifest_candidate(metadata(UPDATE_MANIFEST,65536)))
+        update_log("Dedicated Windows update feed available")
+    except Exception as e:update_log("Windows feed unavailable: "+type(e).__name__+" "+str(e))
+    if not candidates or candidates[0][0]<=version_tuple(VERSION):
+        try:
+            for data in metadata(RELEASE_API,4194304):
+                tag=data["tag_name"];v=version_tuple(tag)
+                if v is None or data.get("draft") or data.get("prerelease"):continue
+                expected="https://github.com/"+REPO+"/releases/download/"+tag+"/"+UPDATE_ASSET
+                if any(a.get("name")==UPDATE_ASSET and a.get("browser_download_url")==expected for a in data.get("assets",[])):candidates.append((v,tag,expected))
+        except Exception as e:
+            update_log("Release API failed: "+type(e).__name__+" "+str(e))
+            if not candidates:raise
+    if not candidates:raise ValueError("No published Windows release found")
+    v,tag,url=max(candidates);update_log("Latest Windows release: "+tag)
     return ("update",tag,url) if v>version_tuple(VERSION) else ("current",tag,"")
 def read_update_asset(url,limit,output=None):
     req=urllib.request.Request(url,headers={"User-Agent":"JAPZ-Vision-Pro"})
@@ -276,8 +311,12 @@ class StartupUpdater:
         self.check()
         self.period_id=self.root.after(300000,self.periodic)
     def check(self,manual=False):
-        if self.closed or self.busy:return
+        if self.closed:return
+        if self.busy:
+            if manual:messagebox.showinfo("JAPZ updates","An update check or download is already running.",parent=self.parent())
+            return
         self.busy=True
+        if manual:update_log("Manual update check requested")
         def run():
             try:self.events.put(("check",manual,check_release()))
             except Exception as e:update_log("Release check failed: "+type(e).__name__+" "+str(e));self.events.put(("check",manual,("error","","")))
@@ -292,7 +331,10 @@ class StartupUpdater:
             if kind=="check":
                 status,tag,url=result
                 if status=="update" and (manual or tag not in self.deferred):self.offer(tag,url)
-                elif manual:messagebox.showinfo("JAPZ updates",{"current":"Windows is up to date (V"+VERSION+").","missing":"No compatible Windows release found.","error":"Unable to check updates. Check your internet connection."}.get(status,"No update available."),parent=self.parent())
+                elif manual:
+                    if status=="error":
+                        if messagebox.askyesno("JAPZ updates","Both update sources failed. Details are saved in:\n"+str(ROOT/"update.log")+"\n\nOpen official Windows release downloads?",parent=self.parent()):webbrowser.open("https://github.com/"+REPO+"/releases")
+                    else:messagebox.showinfo("JAPZ updates","Installed Windows V"+VERSION+"; latest published Windows release: "+tag,parent=self.parent())
             elif kind=="ready":
                 staged,target,digest=result
                 try:
@@ -477,7 +519,7 @@ class Login:
         def layout(event=None):
             vw=viewport.winfo_width();vh=viewport.winfo_height()
             if vw<50 or vh<50:return
-            width=max(300,min(660,vw-40))
+            width=max(1,min(660,vw-32))
             viewport.itemconfigure(item,width=width)
             height=form.winfo_reqheight()
             viewport.coords(item,(vw-width)//2,max(12,(vh-height)//2))
@@ -487,7 +529,7 @@ class Login:
             else:
                 if scroll.winfo_ismapped():scroll.grid_remove()
                 viewport.yview_moveto(0)
-        viewport.bind("<Configure>",layout);form.bind("<Configure>",layout)
+        viewport.bind("<Configure>",layout);form.bind("<Configure>",layout);self.login_viewport=viewport;self.login_layout=layout
         mode=self.mode
         title=tk.Frame(form,bg=surface);title.pack(pady=(2,2))
         tk.Label(title,text="JAPZ",fg="#e8e8e8",bg=surface,font=("Segoe UI",28,"bold italic")).pack(side="left")
@@ -910,9 +952,11 @@ if __name__=="__main__":
         login=Login(root,smoke=True);root.update();assert login.dashboard is None
         root.update_idletasks();login.hero.paint();assert login.hero.winfo_width()>400;assert login.hero.photo.width()==login.hero.winfo_width()
         assert login.hero.source.size==(1042,838)
-        assert 350<=login.login_card.winfo_width()<=660
-        root.geometry("1600x900");root.update();root.update_idletasks();login.hero.paint();assert 350<=login.login_card.winfo_width()<=660
-        assert login.login_card.winfo_width()>450
+        login.login_layout();root.update_idletasks()
+        assert login.login_viewport.winfo_width()>200
+        assert abs(login.login_card.winfo_width()-min(660,login.login_viewport.winfo_width()-32))<=2
+        root.geometry("1600x900");root.update();root.update_idletasks();login.hero.paint();login.login_layout();root.update_idletasks()
+        assert abs(login.login_card.winfo_width()-min(660,login.login_viewport.winfo_width()-32))<=2
         login.switch("forgot");login.switch("login")
         try:Session({"token":"a"*64,"user":{"id":1,"email":"test@example.invalid","role":"admin","enabled":1}});raise AssertionError("Admin accepted")
         except ValueError:pass
@@ -924,7 +968,8 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.8")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.9")==version_tuple(VERSION)
+        assert manifest_candidate({"tag":"windows-v10.7","asset":UPDATE_ASSET,"sha256":"a"*64})[0]==(10,7,0)
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             target=Path(sys.executable).resolve();link=create_shortcut(target,folder)
