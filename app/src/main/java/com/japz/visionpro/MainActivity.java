@@ -394,8 +394,65 @@ public class MainActivity extends Activity {
         if(!masterOnly()||!signedIn())return;
         new AlertDialog.Builder(this).setTitle("Cloud connection").setItems(new String[]{"EZVIZ — authorized developer connection","Hik-Connect — Teams integration setup"},(a,b)->{
             if(b==0)ezvizCloud(serial);
-            else new AlertDialog.Builder(this).setTitle("Hik-Connect integration").setMessage("Hikvision requires a registered Technology Partner, a Hik-Connect Team and issued access credentials (AK/SK). JAPZ does not yet have an approved Hik-Connect integration. Your personal Hik-Connect QR binding cannot be changed here.").setPositiveButton("Developer portal",(x,y)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tpp.hikvision.com/products/HC-Integration")))).setNegativeButton("Close",null).show();
+            else hikTeamChannels(serial);
         }).setNegativeButton("Back",(a,b)->addDeviceOptions()).show();
+    }
+    // Read-only discovery using an existing authorized Hik-Connect Team API session.
+    private void hikTeamChannels(String initial){
+        if(!masterOnly()||!signedIn())return;
+        LinearLayout form=vertical();form.setPadding(dp(16),dp(12),dp(16),dp(12));
+        form.addView(txt("Hik-Connect Team authorization is separate from your NVR setup. This screen reads authorized cameras; encrypted playback still needs the official HPNetSDK Android package.",14,WHITE));gap(form,8);
+        EditText domain=field(form,"Team API region (areaDomain)","https://…-team.hikcentralconnect.com","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        EditText serial=field(form,"NVR serial number","Device serial",initial,InputType.TYPE_CLASS_TEXT);
+        EditText token=field(form,"Authorized Team API access token","Issued by Hikvision","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setSaveEnabled(false);
+        TextView result=txt("No authorized cameras loaded.",13,GOLD);form.addView(result);gap(form,8);
+        ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Hik-Connect • authorized NVR").setView(scroll).setNegativeButton("Close",null).setNeutralButton("Developer portal",(a,b)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tpp.hikvision.com/products/HC-Integration")));}catch(Exception e){toast("Open the official Hikvision developer portal.");}}).setPositiveButton("Load cameras",null).create();
+        dialog.setOnDismissListener(v->token.setText(""));dialog.show();
+        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        Button load=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        load.setOnClickListener(v->{
+            if(!dialog.isShowing()||!signedIn()||!master())return;
+            final String host=domain.getText().toString().trim(),sn=serial.getText().toString().trim(),access=token.getText().toString().trim();
+            if(!sn.matches("[A-Za-z0-9_-]{1,32}")||access.isEmpty()||access.length()>4096||access.contains("\r")||access.contains("\n")){result.setText("Enter a valid NVR serial and authorized API token.");return;}
+            try{hikTeamApiOrigin(host);}catch(Exception e){result.setText("Enter the HTTPS areaDomain issued by Hikvision (supported Team / Hik-Partner Pro domains).");return;}
+            token.setText("");load.setEnabled(false);domain.setEnabled(false);serial.setEnabled(false);token.setEnabled(false);result.setText("Checking authorized recorder cameras…");
+            new Thread(()->{
+                String message;try{message=hikTeamReadChannels(host,sn,access);}catch(Exception e){message="Camera lookup failed. Check the Team token, region, serial and device permissions.";}
+                final String answer=message;runOnUiThread(()->{if(!dialog.isShowing()||!foreground||!signedIn()||!master()||isFinishing()||isDestroyed())return;result.setText(answer);load.setEnabled(true);domain.setEnabled(true);serial.setEnabled(true);token.setEnabled(true);});
+            }).start();
+        });
+    }
+    private static java.net.URI hikTeamApiOrigin(String value)throws Exception{
+        java.net.URI u=new java.net.URI(value);String host=u.getHost();
+        if(!"https".equals(u.getScheme())||host==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||(u.getPort()!=-1&&u.getPort()!=443)||!(u.getPath().isEmpty()||u.getPath().equals("/")))throw new java.io.IOException("Invalid API origin");
+        String h=host.toLowerCase(Locale.ROOT);
+        if(!h.matches("[a-z0-9-]+-team\\.hikcentralconnect\\.com")&&!h.matches("[a-z0-9-]+api\\.hik-proconnect\\.com"))throw new java.io.IOException("Unapproved API origin");
+        return new java.net.URI("https",null,h,-1,null,null,null);
+    }
+    private static String hikTeamReadChannels(String region,String serial,String token)throws Exception{
+        java.net.URI base=hikTeamApiOrigin(region);
+        java.net.HttpURLConnection conn=(java.net.HttpURLConnection)base.resolve("/api/hccgw/resource/v1/areas/cameras/get").toURL().openConnection();
+        conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(10000);conn.setReadTimeout(15000);
+        conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json");conn.setRequestProperty("Token",token);
+        JSONObject filter=new JSONObject().put("deviceSerialNo",serial).put("includeSubArea","0");
+        byte[] body=new JSONObject().put("pageIndex",1).put("pageSize",64).put("filter",filter).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try{
+            try(java.io.OutputStream out=conn.getOutputStream()){out.write(body);}
+            if(conn.getResponseCode()!=200)throw new java.io.IOException("API request rejected");
+            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+            try(java.io.InputStream in=conn.getInputStream()){byte[] buffer=new byte[4096];int n;while((n=in.read(buffer))!=-1){if(bytes.size()+n>1048576)throw new java.io.IOException("Response too large");bytes.write(buffer,0,n);}}
+            JSONObject response=new JSONObject(bytes.toString("UTF-8"));if(!"0".equals(response.optString("errorCode")))throw new java.io.IOException("API rejected lookup");
+            JSONArray rows=response.getJSONObject("data").getJSONArray("camera");StringBuilder names=new StringBuilder();int found=0;
+            for(int i=0;i<rows.length()&&found<64;i++){
+                JSONObject row=rows.getJSONObject(i),device=row.optJSONObject("device");if(device==null)continue;
+                JSONObject info=device.optJSONObject("devInfo"),channel=device.optJSONObject("channelInfo");if(info==null||channel==null||!serial.equalsIgnoreCase(info.optString("serialNo")))continue;
+                int number=channel.optInt("no",-1);if(number<1)continue;
+                String name=row.optString("name","Camera").replaceAll("[\\p{Cntrl}]"," ").trim();if(name.length()>100)name=name.substring(0,100);
+                names.append("\n").append(number).append(" • ").append(name).append(" • ").append("1".equals(row.optString("online"))?"Online":"Offline / unknown");found++;
+            }
+            return found==0?"No authorized cameras matched this NVR. Check the serial and Team resource permissions.":found+" authorized cameras found. Video not tested; HPNetSDK is still required."+names;
+        }finally{conn.disconnect();}
     }
     void ezvizCloud(String initial){ezvizCloud(initial,1,false);}
     void ezvizCloud(String initial,int initialChannel,boolean encryptedOnly){
@@ -871,7 +928,7 @@ public class MainActivity extends Activity {
         f.addView(txt("If your NVR uses manufacturer stream encryption, use its current device verification code to unlock video through an authorized manufacturer SDK.",14,WHITE));gap(f,12);
         f.addView(txt("Direct RTSP / compatibility player: proprietary encrypted streams cannot be unlocked by entering a code here. Video can be black or distorted for several reasons; encryption is one possibility.",13,MUTED));gap(f,12);
         addTile(f,dialog,"◇","Encrypted EZVIZ live view",EzvizCloud.configured()?"Enter your authorized token, serial and encryption code":"Developer SDK configuration required",()->ezvizCloud("",cloudChannel(d),true));
-        addTile(f,dialog,"☁","Hik-Connect encryption","Official cloud integration required",()->new AlertDialog.Builder(this).setTitle("Hik-Connect video encryption").setMessage("Use the current device verification code in the official Hik-Connect app. JAPZ does not yet have an authorized Hikvision SDK/cloud player to decrypt this recorder's encrypted video. No encryption settings have been changed.").setPositiveButton("Official help",(a,b)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.hik-connect.com/views/terms/newHelp/helpAndroid/GUID-3931FDD6-822A-4559-A9BC-989048CF6B36.html")));}catch(Exception ignored){toast("Open the official Hik-Connect help.");}}).setNegativeButton("Close",null).show());
+        addTile(f,dialog,"☁","Hik-Connect encrypted video","Check authorized recorder channels • SDK required for playback",()->hikTeamChannels(""));
         f.addView(txt("Keep encryption enabled. Never share your verification code in chat. VPN encryption protects network traffic but does not decrypt proprietary video.",12,MUTED));gap(f,6);f.addView(button("Close",dialog::dismiss),lp(-1,dp(46)));dialog.show();
     }
     private android.app.Dialog compatibilityDialog;
