@@ -17,6 +17,8 @@ final class UpdateChecker {
     static final String REPO="japztechnology/-JAPZ-Vision-Pro";
     static final String PREF="japz_updates_v5";
     static final String ASSET="JAPZ-Vision-Pro-Android.apk";
+    static final long MAX_APK_BYTES=400L*1024*1024;
+    static final long FREE_SPACE_MARGIN=64L*1024*1024;
     static boolean running=false,downloading=false;
     static long lastAttempt=0L;static String offeredTag="",pendingAddress=null,pendingTag=null;
     static java.lang.ref.WeakReference<android.app.Activity> foreground=new java.lang.ref.WeakReference<>(null);
@@ -58,32 +60,39 @@ final class UpdateChecker {
         String host=url.getHost();
         return "https".equals(url.getProtocol())&&("github.com".equals(host)||"release-assets.githubusercontent.com".equals(host)||"objects.githubusercontent.com".equals(host));
     }
-    static java.io.File retrieve(android.app.Activity a,String address,String tag) throws Exception {
+    interface DownloadProgress {void update(long received,long expected);}
+    static java.io.File retrieve(android.app.Activity a,String address,String tag,DownloadProgress progress) throws Exception {
+        if(version(tag)==null||!address.equals("https://github.com/"+REPO+"/releases/download/"+tag+"/"+ASSET))throw new java.io.IOException("Invalid update address.");
         java.io.File dir=new java.io.File(a.getCacheDir(),"updates");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new java.io.IOException("Cannot create update folder.");
         java.io.File temp=new java.io.File(dir,"pending.apk"),target=new java.io.File(dir,"JAPZ-"+tag+".apk");
-        if(temp.exists())temp.delete();
+        if(temp.exists()&&!temp.delete())throw new java.io.IOException("Cannot clear incomplete download.");
+        java.io.File[] cached=dir.listFiles();if(cached!=null)for(java.io.File f:cached)if(f.isFile()&&f.getName().matches("JAPZ-[vV]?[0-9]+(?:\\.[0-9]+){0,2}\\.apk"))f.delete();
         URL url=new URL(address);HttpURLConnection c=null;
         try{
             for(int i=0;i<6;i++){
                 if(!allowedAsset(url))throw new java.io.IOException("Unexpected download host.");
-                c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(20000);c.setRequestProperty("User-Agent","JAPZ-Vision-Pro");
+                c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(60000);c.setRequestProperty("User-Agent","JAPZ-Vision-Pro");
                 int code=c.getResponseCode();
                 if(code==200)break;
                 if(code==301||code==302||code==303||code==307||code==308){String next=c.getHeaderField("Location");c.disconnect();c=null;if(next==null)throw new java.io.IOException("Missing redirect.");url=new URL(url,next);}
                 else throw new java.io.IOException("Download failed: HTTP "+code);
             }
             if(c==null||c.getResponseCode()!=200)throw new java.io.IOException("Download unavailable.");
-            long size=c.getContentLengthLong();if(size>150L*1024*1024)throw new java.io.IOException("APK too large.");
+            long size=c.getContentLengthLong();if(size>MAX_APK_BYTES)throw new java.io.IOException("APK exceeds the 400 MiB update limit.");
+            long needed=(size>0?size:MAX_APK_BYTES)+FREE_SPACE_MARGIN;
+            if(dir.getUsableSpace()<needed)throw new java.io.IOException("Not enough free storage for the APK. Free space and retry.");
+            progress.update(0,size);
             try(InputStream in=c.getInputStream();java.io.FileOutputStream out=new java.io.FileOutputStream(temp)){
-                byte[] buf=new byte[32768];long total=0;int n;
-                while((n=in.read(buf))!=-1){total+=n;if(total>150L*1024*1024)throw new java.io.IOException("APK too large.");out.write(buf,0,n);}
+                byte[] buf=new byte[65536];long total=0,last=0;int n;
+                while((n=in.read(buf))!=-1){total+=n;if(total>MAX_APK_BYTES)throw new java.io.IOException("APK exceeds the 400 MiB update limit.");out.write(buf,0,n);long now=android.os.SystemClock.elapsedRealtime();if(now-last>=500){progress.update(total,size);last=now;}}
+                progress.update(total,size);
                 if(total==0||(size>=0&&total!=size))throw new java.io.IOException("Incomplete APK.");
             }
             android.content.pm.PackageManager pm=a.getPackageManager();
             int flag=android.content.pm.PackageManager.GET_SIGNATURES;
             android.content.pm.PackageInfo old=pm.getPackageInfo(a.getPackageName(),flag),next=pm.getPackageArchiveInfo(temp.getAbsolutePath(),flag);
-            if(next==null||!a.getPackageName().equals(next.packageName)||next.versionCode<=old.versionCode||!java.util.Arrays.equals(next.signatures,old.signatures)||old.signatures==null||old.signatures.length==0)throw new java.io.IOException("APK package, version or signing certificate does not match.");
+            if(next==null||!a.getPackageName().equals(next.packageName)||next.versionCode<=old.versionCode||!java.util.Arrays.equals(version(next.versionName==null?"":next.versionName),version(tag))||!java.util.Arrays.equals(next.signatures,old.signatures)||old.signatures==null||old.signatures.length==0)throw new java.io.IOException("APK package, version or signing certificate does not match.");
             if(target.exists()&&!target.delete())throw new java.io.IOException("Cannot replace cached APK.");
             if(!temp.renameTo(target))throw new java.io.IOException("Cannot save update.");
             return target;
@@ -96,6 +105,6 @@ final class UpdateChecker {
             return;
         }
         downloading=true;android.app.ProgressDialog progress=new android.app.ProgressDialog(a);progress.setMessage("Downloading and verifying signed APK…");progress.setCancelable(false);progress.show();
-        new Thread(()->{try{java.io.File file=retrieve(a,address,tag);a.runOnUiThread(()->{downloading=false;if(a.isFinishing()||a.isDestroyed()){lastAttempt=0;offeredTag="";return;}progress.dismiss();try{Uri uri=androidx.core.content.FileProvider.getUriForFile(a,a.getPackageName()+".updates",file);Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);a.startActivity(install);}catch(Exception e){toast(a,"Cannot open Android installer. Use the official Releases page.");}});}catch(Exception e){a.runOnUiThread(()->{downloading=false;offeredTag="";if(a.isFinishing()||a.isDestroyed())return;progress.dismiss();toast(a,"Update download or signature verification failed.");});}}).start();
+        new Thread(()->{try{java.io.File file=retrieve(a,address,tag,(received,expected)->a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed()||!progress.isShowing())return;String amount=String.format(java.util.Locale.ROOT,"%.1f MB",received/1000000.0);progress.setMessage(expected>0?"Downloading signed APK…\n"+amount+" / "+String.format(java.util.Locale.ROOT,"%.1f MB",expected/1000000.0)+" ("+Math.min(100,received*100/expected)+"%)":"Downloading signed APK…\n"+amount); }));a.runOnUiThread(()->{downloading=false;if(a.isFinishing()||a.isDestroyed()){lastAttempt=0;offeredTag="";return;}progress.dismiss();try{Uri uri=androidx.core.content.FileProvider.getUriForFile(a,a.getPackageName()+".updates",file);Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);a.startActivity(install);}catch(Exception e){toast(a,"Cannot open Android installer. Use the official Releases page.");}});}catch(Exception e){a.runOnUiThread(()->{downloading=false;offeredTag="";if(a.isFinishing()||a.isDestroyed())return;progress.dismiss();String reason=e instanceof java.net.SocketTimeoutException?"Download timed out. Try a stable Wi-Fi network.":e instanceof java.net.UnknownHostException?"Cannot resolve the update server. Check DNS and internet.":e instanceof java.io.IOException&&e.getMessage()!=null&&e.getMessage().matches("(APK exceeds.*|Not enough free storage.*|Download failed: HTTP [0-9]+|APK package, version or signing certificate does not match\\.|Incomplete APK\\.)")?e.getMessage():"Download or verification failed.";new AlertDialog.Builder(a).setTitle("Update failed").setMessage(reason+"\n\nYou can retry or download the signed APK from the official release page. Do not uninstall the existing app.").setPositiveButton("Retry",(x,y)->download(a,address,tag)).setNeutralButton("Official APK",(x,y)->{try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(address)));}catch(Exception ignored){toast(a,"Open the official GitHub releases page.");}}).setNegativeButton("Close",null).show();});}}).start();
     }
 }
