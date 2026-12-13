@@ -18,17 +18,21 @@ final class QrDevice {
     }
     static QrDevice parse(String raw){
         if(raw==null||raw.length()>4096)return new QrDevice("","");
-        String model="",serial="";Matcher m=MODEL.matcher(raw);if(m.find())model=m.group();
+        String model="",serial="";Matcher m=MODEL.matcher(raw);boolean modelFound=m.find();int modelEnd=modelFound?m.end():0;if(modelFound)model=m.group();
         Matcher label=LABELED.matcher(raw);if(label.find())serial=shortSerial(label.group(1));
         if(serial.isEmpty()){
             String plain=raw.trim();
             if(SHORT.matcher(plain).matches())serial=plain.toUpperCase(Locale.ROOT);
             else if(!model.isEmpty()){
                 // Model followed by a separate serial field, e.g. printed label or QR.
-                String rest=raw.substring(m.end()).trim();
+                String rest=raw.substring(modelEnd).trim();
                 Matcher next=Pattern.compile("^[\\s(,;:|]*([A-Za-z0-9_/-]{9,128})(?=$|[\\s),;|])").matcher(rest);
                 if(next.find())serial=shortSerial(next.group(1));
             }
+        }
+        if(serial.isEmpty()&&!model.isEmpty()){
+            // Labels often put model and serial on separate lines in either order.
+            for(String line:raw.split("\\r?\\n")){String v=line.trim();if(SHORT.matcher(v).matches()){String candidate=v.toUpperCase(Locale.ROOT);if(!serial.isEmpty()&&!serial.equals(candidate)){serial="";break;}serial=candidate;}}
         }
         return new QrDevice(model,serial);
     }

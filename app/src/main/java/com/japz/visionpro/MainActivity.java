@@ -780,7 +780,26 @@ public class MainActivity extends Activity {
         if(bitmap==null)throw new Exception("Invalid image");
         try{int w=bitmap.getWidth(),h=bitmap.getHeight();int[] pixels=new int[w*h];bitmap.getPixels(pixels,0,w,0,0,w,h);com.google.zxing.LuminanceSource lum=new com.google.zxing.RGBLuminanceSource(w,h,pixels);java.util.Map<com.google.zxing.DecodeHintType,Object> hints=new java.util.EnumMap<>(com.google.zxing.DecodeHintType.class);hints.put(com.google.zxing.DecodeHintType.TRY_HARDER,Boolean.TRUE);hints.put(com.google.zxing.DecodeHintType.POSSIBLE_FORMATS,java.util.Collections.singletonList(com.google.zxing.BarcodeFormat.QR_CODE));for(com.google.zxing.LuminanceSource l:new com.google.zxing.LuminanceSource[]{lum,lum.invert()}){try{return new com.google.zxing.MultiFormatReader().decode(new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(l)),hints).getText();}catch(com.google.zxing.NotFoundException ignored){}}throw new Exception("No QR found. Use a clearer, closer image.");}finally{bitmap.recycle();}
     }
-    void handleQr(String raw){if(!masterOnly())return;if(raw==null||raw.trim().isEmpty()||raw.length()>4096){toast("Empty or oversized QR.");return;}Uri u=Uri.parse(raw.trim());if(validRtsp(u)){if(u.getUserInfo()!=null){String auth=u.getEncodedAuthority();Uri clean=u.buildUpon().encodedAuthority(auth.substring(auth.lastIndexOf('@')+1)).build();new AlertDialog.Builder(this).setTitle("RTSP connection found").setMessage("For safety, the embedded credentials will not be displayed or imported. Enter your camera login manually.").setPositiveButton("Continue",(d,w)->editDevice(-1,clean.toString())).setNegativeButton("Cancel",null).show();}else editDevice(-1,u.toString());return;}if(("http".equalsIgnoreCase(u.getScheme())||"https".equalsIgnoreCase(u.getScheme()))&&u.getHost()!=null&&u.getUserInfo()==null&&u.getFragment()==null&&u.getPath()!=null&&u.getPath().toLowerCase(Locale.ROOT).contains("/onvif/")){new AlertDialog.Builder(this).setTitle("ONVIF service detected").setMessage("Continue to enter the device credentials?").setPositiveButton("Continue",(d,w)->onvifLogin(u.toString())).setNegativeButton("Cancel",null).show();return;}try{showPairingPreview(QrDevice.parse(raw));}catch(RuntimeException ex){qrConnectionError(null,"The QR was read, but its device information could not be processed. Scan again or enter the device IP.");}}
+    void handleQr(String raw){
+        if(!masterOnly()||!signedIn())return;
+        if(raw==null||raw.trim().isEmpty()){toast("No QR code was read.");return;}
+        // Scanning is identification only. No network or authentication before Add.
+        QrDevice device=QrDevice.parse(raw);
+        String address="",kind="";
+        if(raw.length()<=4096)try{
+            Uri u=Uri.parse(raw.trim());
+            if(validRtsp(u)){
+                if(u.getUserInfo()!=null){
+                    String authority=u.getEncodedAuthority();
+                    u=u.buildUpon().encodedAuthority(authority.substring(authority.lastIndexOf('@')+1)).build();
+                }
+                address=u.toString();kind="RTSP";
+            }else if(("http".equalsIgnoreCase(u.getScheme())||"https".equalsIgnoreCase(u.getScheme()))&&u.getHost()!=null&&u.getUserInfo()==null&&u.getFragment()==null&&u.getPath()!=null&&u.getPath().toLowerCase(Locale.ROOT).contains("/onvif/")){
+                address=u.toString();kind="ONVIF";
+            }
+        }catch(RuntimeException ignored){}
+        showQrAdd(device,address,kind);
+    }
     void manualSerial(){
         if(!masterOnly()||!signedIn())return;
         LinearLayout f=vertical();f.setPadding(dp(18),dp(8),dp(18),dp(10));
@@ -788,24 +807,45 @@ public class MainActivity extends Activity {
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Enter device serial number").setView(f).setNegativeButton("Close",null).setPositiveButton("Continue",null).create();d.show();
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{QrDevice q=QrDevice.parse(sn.getText().toString());if(q.serial.isEmpty()){toast("Enter the short serial number printed on the device label.");return;}d.dismiss();showPairingPreview(q);});
     }
-    void showPairingPreview(QrDevice q){
+    void showPairingPreview(QrDevice q){showQrAdd(q,"","");}
+    void showQrAdd(QrDevice q,String address,String kind){
         if(!masterOnly()||!signedIn())return;
-        android.app.Dialog d=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar);
-        LinearLayout page=vertical();page.setBackgroundColor(BG);page.setPadding(dp(16),dp(18),dp(16),dp(18));
-        LinearLayout nav=horizontal();nav.setGravity(Gravity.CENTER_VERTICAL);
-        Button back=button("‹",d::dismiss);back.setContentDescription("Back");nav.addView(back,lp(dp(48),dp(44)));
-        TextView title=bold("Add Device",22,WHITE);title.setGravity(Gravity.CENTER);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        Button help=button("?",()->new AlertDialog.Builder(this).setTitle("QR connection").setMessage("A serial number identifies a device, not permission to view its video. Add searches your authorized Wi-Fi for a matching recorder, then requests its device login. Cloud connection requires an approved manufacturer integration. Use Connect via cloud to check provider setup.").setPositiveButton("OK",null).show());nav.addView(help,lp(dp(48),dp(44)));page.addView(nav);gap(page,24);
-        LinearLayout card=vertical();card.setGravity(Gravity.CENTER);card.setBackground(premium(false));card.setPadding(dp(14),dp(20),dp(14),dp(20));
-        card.addView(brandIcon(112));gap(card,12);TextView brand=bold(q.model.startsWith("DS-")||q.model.startsWith("iDS-")?"HIKVISION":"JAPZ VISION PRO",20,GOLD);brand.setGravity(Gravity.CENTER);card.addView(brand);page.addView(card,lp(-1,dp(220)));gap(page,18);
-        TextView name=bold(q.model.isEmpty()?"Scanned device":q.model,20,WHITE);name.setGravity(Gravity.CENTER);page.addView(name);
-        TextView serial=txt(q.serial.isEmpty()?"Serial number not recognized":"Serial: "+q.serial,15,MUTED);serial.setGravity(Gravity.CENTER);page.addView(serial);gap(page,12);
-        TextView status=txt("QR information only · not connected",13,GOLD);status.setGravity(Gravity.CENTER);page.addView(status);
-        page.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));
-        Button cloud=button("Connect via cloud",()->{d.dismiss();cloudProviders(q.serial);});page.addView(cloud,lp(-1,dp(48)));gap(page,8);
-        Button manual=button("Enter device IP manually",()->{d.dismiss();directRecorder("",q.model,8);});page.addView(manual,lp(-1,dp(48)));gap(page,8);
-        Button add=button("Add",()->{d.dismiss();if(q.serial.isEmpty())manualSerial();else findScannedRecorder(q);});add.setTextSize(19);add.setTextColor(0xff101010);add.setBackground(premium(true));page.addView(add,lp(-1,dp(54)));
-        d.setContentView(page);d.show();if(d.getWindow()!=null){d.getWindow().setLayout(-1,-1);d.getWindow().setStatusBarColor(BG);d.getWindow().setNavigationBarColor(BG);}
+        // Full-screen native layout, no connection worker and no raw QR or secret displayed.
+        android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout panel=vertical();panel.setBackgroundColor(BG);panel.setPadding(dp(16),dp(12),dp(16),dp(16));
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);
+        Button back=button("‹",dialog::dismiss);back.setContentDescription("Back");header.addView(back,lp(dp(44),dp(44)));
+        TextView title=bold("Add Device",23,WHITE);title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(brandIcon(44));panel.addView(header);gap(panel,18);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);LinearLayout body=vertical();scroll.addView(body);panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout card=vertical();card.setGravity(Gravity.CENTER);card.setBackground(premium(false));card.setPadding(dp(12),dp(18),dp(12),dp(18));
+        card.addView(brandIcon(112));gap(card,8);
+        TextView manufacturer=bold(q.model.toUpperCase(Locale.ROOT).startsWith("DS-")||q.model.toUpperCase(Locale.ROOT).startsWith("IDS-")?"HIKVISION":"JAPZ VISION PRO",18,GOLD);manufacturer.setGravity(Gravity.CENTER);card.addView(manufacturer);
+        body.addView(card,lp(-1,dp(210)));gap(body,20);
+        TextView name=bold(q.model.isEmpty()?(kind.isEmpty()?"Scanned device":kind+" device"):q.model,21,WHITE);name.setGravity(Gravity.CENTER);body.addView(name);gap(body,6);
+        TextView serial=txt(q.serial.isEmpty()?(kind.isEmpty()?"Device details not identified":"Connection address detected"):"Serial: "+q.serial,14,MUTED);serial.setGravity(Gravity.CENTER);body.addView(serial);gap(body,14);
+        TextView read=bold("✓  QR read successfully",16,0xff72d99b);read.setGravity(Gravity.CENTER);body.addView(read);gap(body,8);
+        TextView message=txt("Tap Add to choose or confirm your connection. The device is not connected yet.",13,MUTED);message.setGravity(Gravity.CENTER);body.addView(message);
+        gap(body,12);
+        Button add=button("Add",()->{dialog.dismiss();if(!masterOnly()||!signedIn())return;
+            if("RTSP".equals(kind)){editDevice(-1,address);return;}
+            if("ONVIF".equals(kind)){onvifLogin(address);return;}
+            qrAddMethod(q);
+        });
+        add.setTextSize(19);add.setTextColor(0xff101010);add.setBackground(premium(true));panel.addView(add,lp(-1,dp(54)));
+        dialog.setContentView(panel);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(BG);dialog.getWindow().setNavigationBarColor(BG);dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);}
+    }
+    void qrAddMethod(QrDevice q){
+        if(!masterOnly()||!signedIn())return;
+        LinearLayout content=vertical();content.setPadding(dp(16),dp(16),dp(16),dp(12));content.setBackground(premium(false));
+        android.app.Dialog d=connectionPanel(content,true);
+        content.addView(bold("Connect device",22,WHITE));gap(content,6);
+        content.addView(txt("Select a connection method for your scanned device.",13,MUTED));gap(content,14);
+        if(!q.serial.isEmpty())addTile(content,d,"◎","Find on Wi-Fi","Match the scanned serial to a local recorder",()->findScannedRecorder(q));
+        else addTile(content,d,"#","Enter serial number","Complete the device identification",this::manualSerial);
+        addTile(content,d,"＋","IP address / port","Use the recorder IP and device login",()->directRecorder("",q.model,8));
+        addTile(content,d,"☁","Cloud connection","Use authorized manufacturer cloud integration",()->cloudProviders(q.serial));
+        addTile(content,d,"▣","Online devices","Select a device from local discovery",this::discoverOnvif);
+        Button back=button("Back",()->{d.dismiss();showPairingPreview(q);});content.addView(back,lp(-1,dp(46)));d.show();
     }
     void findScannedRecorder(QrDevice q){
         if(!masterOnly()||!signedIn())return;
