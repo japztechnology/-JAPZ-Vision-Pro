@@ -15,11 +15,12 @@ import cv2
 from PIL import Image, ImageTk, ImageDraw, ImageFilter, ImageOps
 import win32crypt
 import onvif_local
+import hik_sdk
 
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.16"
+VERSION="10.17"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -713,7 +714,7 @@ class Login:
         self.root.destroy()
 class DiscoveryWizard:
     def __init__(self,app):
-        self.app=app;self.closed=False;self.busy=False;self.cancel=threading.Event();self.events=queue.Queue();self.found=[];self.rows=[];self.preview=None;self.preview_index=None;self.verified=set();self.job=None;self.adapters=[];self.adapter_index=0;self.adapter_loading=False;self.screen="manager";self.auto_refresh=True;self.next_refresh=time.monotonic()+60;self.refreshing=False
+        self.app=app;self.closed=False;self.busy=False;self.cancel=threading.Event();self.events=queue.Queue();self.found=[];self.rows=[];self.preview=None;self.preview_index=None;self.verified=set();self.job=None;self.adapters=[];self.adapter_index=0;self.adapter_loading=False;self.screen="manager";self.sdk_folder=None;self.add_another=False;self.import_group=True;self.auto_refresh=True;self.next_refresh=time.monotonic()+60;self.refreshing=False
         self.win=tk.Toplevel(app.root);self.win.title("JAPZ Vision Pro | Device management");self.win.geometry("1220x790");self.win.minsize(940,690);self.win.configure(bg=BG);self.win.transient(app.root);self.win.grab_set();self.win.protocol("WM_DELETE_WINDOW",self.close)
         top=tk.Frame(self.win,bg=PANEL);top.pack(fill="x",padx=12,pady=12);brand_label(top,48,PANEL).pack(side="left",padx=10,pady=8)
         tk.Label(top,text="Maintenance & device management",bg=PANEL,fg=GOLD,font=("Segoe UI",20,"bold")).pack(side="left")
@@ -875,10 +876,10 @@ class DiscoveryWizard:
         tk.Label(self.content,text="Choose the recorder connection protocol. Port 8000 is the Hikvision SDK port, not ONVIF or RTSP.",bg=BG,fg=MUTED,wraplength=850,justify="left").pack(anchor="w",pady=(0,8))
         form=tk.Frame(self.content,bg=PANEL,padx=18,pady=12,highlightbackground=LINE,highlightthickness=1);form.pack(fill="x");form.columnconfigure(1,weight=1)
         tk.Label(form,text="Adding mode",bg=PANEL,fg=GOLD).grid(row=0,column=0,sticky="w",padx=(0,14),pady=5)
-        self.method=ttk.Combobox(form,state="readonly",values=("ONVIF (HTTP / HTTPS)","Hikvision / HiLook (RTSP)","Dahua (RTSP)"),font=("Segoe UI",12));self.method.grid(row=0,column=1,sticky="ew",pady=5)
+        self.method=ttk.Combobox(form,state="readonly",values=("ONVIF (HTTP / HTTPS)","Hikvision / HiLook (RTSP)","Dahua (RTSP)","Hikvision SDK (8000 login + RTSP video)"),font=("Segoe UI",12));self.method.grid(row=0,column=1,sticky="ew",pady=5)
         self.method.current(0)
         self.entries={}
-        fields=[("name","Device name",device["name"] if device and device.get("kind")!="Candidate" else ""),("ip","IP address",device["ip"] if device else ""),("port","Service port",str(urlsplit(device["endpoint"]).port or (443 if device["endpoint"].startswith("https:") else 80)) if device else "80"),("username","User name","admin"),("password","Password",""),("count","Number of channels","1")]
+        fields=[("name","Device name",device["name"] if device and device.get("kind")!="Candidate" else ""),("ip","IP address",device["ip"] if device else ""),("port","Service port",str(urlsplit(device["endpoint"]).port or (443 if device["endpoint"].startswith("https:") else 80)) if device else "80"),("username","User name","admin"),("password","Password",""),("count","Number of channels","1"),("rtsp","RTSP video port","554")]
         for idx,(key,label,initial) in enumerate(fields,1):
             label_widget=tk.Label(form,text=label,bg=PANEL,fg=GOLD,font=("Segoe UI",11));label_widget.grid(row=idx,column=0,sticky="w",padx=(0,14),pady=5)
             if key=="port":self.port_label=label_widget
@@ -886,17 +887,55 @@ class DiscoveryWizard:
             e=tk.Entry(line,bg=BG,fg=WHITE,insertbackground=WHITE,relief="flat",font=("Segoe UI",12),show="*" if key=="password" else "");e.pack(side="left",fill="x",expand=True,ipady=7,padx=8);e.insert(0,initial);self.entries[key]=e
             if key=="password":ttk.Button(line,text="Show / hide",command=lambda e=e:e.config(show="" if e.cget("show") else "*")).pack(side="right",padx=4)
         self.secure=tk.BooleanVar(value=bool(device and device["endpoint"].startswith("https:")))
-        tk.Checkbutton(form,text="Use HTTPS for ONVIF",variable=self.secure,bg=PANEL,fg=WHITE,selectcolor=BG,activebackground=PANEL,activeforeground=WHITE).grid(row=7,column=1,sticky="w")
+        options=tk.Frame(form,bg=PANEL);options.grid(row=8,column=1,sticky="ew")
+        tk.Checkbutton(options,text="Use HTTPS for ONVIF",variable=self.secure,bg=PANEL,fg=WHITE,selectcolor=BG,activebackground=PANEL,activeforeground=WHITE).pack(side="left")
+        self.group_choice=tk.BooleanVar(value=True)
+        tk.Checkbutton(options,text="Import to device group",variable=self.group_choice,bg=PANEL,fg=WHITE,selectcolor=BG,activebackground=PANEL,activeforeground=WHITE).pack(side="left",padx=8)
+        sdkrow=tk.Frame(form,bg=PANEL);sdkrow.grid(row=9,column=1,sticky="ew",pady=4)
+        ttk.Button(sdkrow,text="Select official Hikvision SDK folder",command=self.choose_sdk).pack(side="left")
+        ttk.Button(sdkrow,text="Get SDK",command=lambda:webbrowser.open("https://pro-av.hikvision.com/en/support/tools/hitools/clc33f9cd4117c753a/")).pack(side="left",padx=5)
+        self.sdk_note=tk.Label(sdkrow,text="SDK selected" if self.sdk_folder else "Optional SDK not selected",bg=PANEL,fg=MUTED);self.sdk_note.pack(side="left",padx=5)
         self.method.bind("<<ComboboxSelected>>",lambda _:self.change_method())
-        self.action("Back",self.show_scan,side="left");self.action("Connect & preview",self.connect_method,True)
+        self.action("Cancel",self.show_scan,side="left");self.action("Add and new",lambda:self.connect_method(True));self.action("Add / preview",self.connect_method,True)
         self.status.config(text="ONVIF uses the web service port (usually 80/443). Direct RTSP usually uses 554. Enter the device's own credentials.")
     def change_method(self):
-        vendor=self.method.current()!=0;entry=self.entries["port"];entry.delete(0,"end");entry.insert(0,"554" if vendor else ("443" if self.secure.get() else "80"))
-        self.port_label.config(text="RTSP port" if vendor else "ONVIF port")
-        self.status.config(text="Direct RTSP: enter the actual channel count; preview verifies video." if vendor else "ONVIF: enable the service and use an authorized ONVIF account.")
-    def connect_method(self):
+        mode=self.method.current();vendor=mode in (1,2);entry=self.entries["port"];entry.delete(0,"end");entry.insert(0,"8000" if mode==3 else "554" if vendor else ("443" if self.secure.get() else "80"))
+        self.port_label.config(text="SDK port" if mode==3 else "RTSP port" if vendor else "ONVIF port")
+        self.status.config(text="SDK mode authenticates on the SDK port and uses RTSP for video. Select the official 64-bit SDK folder." if mode==3 else "Direct RTSP: enter the actual channel count; preview verifies video." if vendor else "ONVIF: enable the service and use an authorized ONVIF account.")
+    def choose_sdk(self):
+        if self.busy:return
+        folder=filedialog.askdirectory(parent=self.win,title="Select official Hikvision SDK library folder")
+        if folder and (Path(folder)/"HCNetSDK.dll").is_file():
+            self.sdk_folder=folder;self.sdk_note.config(text="SDK selected")
+        elif folder:self.status.config(text="HCNetSDK.dll not found in this folder.")
+    def connect_method(self,another=False):
+        if self.busy:return
+        self.add_another=another;self.import_group=self.group_choice.get()
         if self.method.current()==0:self.load_channels()
+        elif self.method.current()==3:self.sdk_connect()
         else:self.vendor_connect()
+    def sdk_connect(self):
+        data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
+        if not ip or not data["username"].strip() or not data["password"]:self.status.config(text="Enter a valid private IP, user name and password.");return
+        if not self.sdk_folder:self.status.config(text="Select the official Hikvision 64-bit SDK library folder first. Alternatively choose Direct RTSP.");return
+        try:
+            port=int(data["port"]);rtsp=int(data["rtsp"])
+            if not 1<=port<=65535 or not 1<=rtsp<=65535:raise ValueError()
+        except ValueError:self.status.config(text="Enter valid SDK and RTSP ports.");return
+        folder=self.sdk_folder;self.busy=True;self.progress.start(14);self.status.config(text="Authenticating with Hikvision SDK…")
+        def work():
+            try:
+                info=hik_sdk.login(folder,ip,port,data["username"].strip(),data["password"])
+                count=min(64,info["analog"]+info["digital"])
+                if count<1:raise hik_sdk.SDKError("Login succeeded but no channel capacity was reported. Use direct RTSP with the configured channel count.")
+                rows=onvif_local.vendor_profiles(ip,rtsp,"Hikvision",count,data["username"].strip(),data["password"])
+                for row in rows:
+                    row["group"]=(data["name"].strip() or "Hikvision")+" ("+ip+")"
+                    row["sdk_port"]=port
+                self.events.put(("sdkchannels",(rows,count)))
+            except hik_sdk.SDKError as e:self.events.put(("error",str(e)))
+            except Exception:self.events.put(("error","SDK connection failed. Verify the official SDK installation and recorder compatibility."))
+        threading.Thread(target=work,daemon=True).start()
     def vendor_connect(self):
         if self.busy:return
         data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
@@ -964,11 +1003,16 @@ class DiscoveryWizard:
         for i in selected:
             row=self.rows[i]
             if row["url"] in seen:continue
-            self.app.devices.append({k:v for k,v in row.items() if k not in ("resolution",)});seen.add(row["url"]);added+=1
+            record={k:v for k,v in row.items() if k not in ("resolution",)}
+            if not self.import_group:record["group"]=""
+            self.app.devices.append(record);seen.add(row["url"]);added+=1
         if not added:self.status.config(text="Selected profiles are already saved.");return
         if self.app.persist(old):
-            self.close();self.app.refresh();self.app.start_grid()
-            messagebox.showinfo("Devices added",str(added)+" camera profiles saved securely.",parent=self.app.root)
+            self.app.refresh();self.app.start_grid()
+            if self.add_another:
+                self.rows=[];self.verified=set();self.credentials(None);self.status.config(text=str(added)+" channels saved. Enter the next device.")
+            else:
+                self.close();messagebox.showinfo("Devices added",str(added)+" camera profiles saved securely.",parent=self.app.root)
     def poll(self):
         if self.closed:return
         try:
@@ -993,6 +1037,9 @@ class DiscoveryWizard:
                     if not known:self.found=[d for d in self.found if d["ip"]!=ip]+rows
                     self.refresh_online();self.status.config(text="Device service reachable at "+ip+". Select the row to connect. Device type is not verified.")
                 else:self.status.config(text="No tested CCTV/web service reachable at "+ip+". Check routing, firewall, actual device address and service ports.")
+            elif kind=="sdkchannels":
+                self.busy=False;self.progress.stop();self.rows,count=result;self.verified=set();self.channels()
+                self.status.config(text="SDK login successful. "+str(count)+" reported channel slots; select and preview RTSP video to verify active cameras.")
             elif kind=="channels":
                 self.busy=False;self.progress.stop();self.rows=result;self.verified=set()
                 if self.rows:self.channels()
@@ -1384,7 +1431,8 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.16")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.17")==version_tuple(VERSION)
+        info=hik_sdk.DeviceInfo();info.analog=4;info.ip_low=16;assert hik_sdk.channel_counts(info)==(4,16)
         assert checksum_from_text("\ufeff"+ "a"*64+"  "+UPDATE_ASSET)=="a"*64
         assert onvif_local.local_ip("192.168.1.20")=="192.168.1.20"
         assert onvif_local.local_ip("8.8.8.8") is None
@@ -1392,7 +1440,7 @@ if __name__=="__main__":
         app.edit();root.update_idletasks();assert app.discovery is not None
         manager=app.discovery;assert manager.saved_tree.winfo_exists() and manager.tree.winfo_exists()
         manager.found=[{"ip":"192.168.1.20","name":"Test recorder","endpoint":"http://192.168.1.20/onvif/device_service","status":"ONVIF discovered","hardware":"Test"}];manager.refresh_online();assert len(manager.tree.get_children())==1
-        manager.credentials(None);root.update_idletasks();manager.method.current(1);manager.change_method();assert manager.entries["port"].get()=="554";manager.method.current(0);manager.change_method();assert manager.entries["port"].get()=="80";manager.close()
+        manager.credentials(None);root.update_idletasks();manager.method.current(1);manager.change_method();assert manager.entries["port"].get()=="554";manager.method.current(3);manager.change_method();assert manager.entries["port"].get()=="8000";manager.method.current(0);manager.change_method();assert manager.entries["port"].get()=="80";manager.close()
         assert manifest_candidate({"tag":"windows-v10.7","asset":UPDATE_ASSET,"sha256":"a"*64})[0]==(10,7,0)
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
