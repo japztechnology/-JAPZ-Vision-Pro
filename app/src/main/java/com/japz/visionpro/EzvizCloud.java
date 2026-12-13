@@ -51,6 +51,11 @@ final class EzvizCloud {
         if(closed)return;closed=true;
         new Thread(()->{synchronized(this){stop();try{call(sdk,"setAccessToken",new Class<?>[]{String.class},(Object)null);}catch(Exception ignored){}}}).start();
     }
+    static int playErrorCode(Object error){
+        if(error==null)return -1;
+        try{return ((Number)error.getClass().getField("errorCode").get(error)).intValue();}catch(Exception ignored){}
+        try{return ((Number)error.getClass().getMethod("getErrorCode").invoke(error)).intValue();}catch(Exception ignored){return -1;}
+    }
     static String safeError(Throwable ex){
         Throwable t=ex instanceof InvocationTargetException&&ex.getCause()!=null?ex.getCause():ex;
         try{

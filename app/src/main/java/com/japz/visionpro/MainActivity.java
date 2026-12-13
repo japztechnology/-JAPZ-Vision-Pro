@@ -328,7 +328,8 @@ public class MainActivity extends Activity {
         Button searchButton=button("⌕",()->{EditText q=new EditText(this);q.setSingleLine(true);q.setText(search);q.setHint("Camera or group name");new AlertDialog.Builder(this).setTitle("Search devices").setView(q).setNegativeButton("Cancel",null).setNeutralButton("Clear",(x,y)->{search="";renderDevices();}).setPositiveButton("Search",(x,y)->{search=q.getText().toString();renderDevices();}).show();});searchButton.setContentDescription("Search devices");searchButton.setTextSize(22);searchButton.setBackground(premium(false));LinearLayout.LayoutParams sb=lp(dp(46),dp(48));sb.setMargins(dp(6),0,dp(6),0);brand.addView(searchButton,sb);
         Button add=button("＋",this::addMenu);add.setContentDescription("Add device");add.setTextSize(23);add.setBackground(premium(false));if(master())brand.addView(add,lp(dp(44),dp(44)));content.addView(brand);View accent=new View(this);accent.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0x00e8c36a,0xffd6a744,0x22e8c36a}));content.addView(accent,lp(-1,dp(2)));gap(content,12);content.addView(header);gap(content,14);
         LinearLayout quick=horizontal();quickCard(quick,"◉","Live view",()->{if(visibleCount()==0)toast("No accessible cameras. Ask the camera owner to share a camera.");else{selected=visibleIndices().get(0);count=1;showLive();}});quickCard(quick,"▦","Multi screens",()->{if(visibleCount()==0)toast("No accessible cameras.");else{count=preferredGrid();if(count==1)gridPicker();else showLive();}});if(master())quickCard(quick,"◷","Playback",this::playbackMenu);else quickCard(quick,"◷","Activity",this::showEvents);content.addView(quick);
-        Button repair=button("Black / distorted video? Compatibility player",()->openCompatibility(d,attempt));repair.setBackground(premium(false));content.addView(repair,lp(-1,dp(50)));gap(content,5);gap(content,12);
+        Button repair=button("Black / distorted video? Compatibility player",()->openCompatibility(d,attempt));repair.setBackground(premium(false));content.addView(repair,lp(-1,dp(50)));gap(content,5);
+        if(master()){Button encryption=button("Video encryption / verification code",()->videoEncryptionSettings(d));encryption.setBackground(premium(false));content.addView(encryption,lp(-1,dp(48)));}gap(content,12);
         LinearLayout tabs=horizontal();tabs.setPadding(dp(3),dp(3),dp(3),dp(3));tabs.setBackground(premium(false));for(String name:new String[]{"All","Cameras","Storage devices"}){Button b=button(name,()->{homeTab=name;recorderFilter="";groupFilter="";favoritesOnly=false;showHome();});b.setTextSize(12);b.setPadding(dp(3),0,dp(3),0);b.setMaxLines(2);b.setBackground(homeTab.equals(name)?premium(true):bg(0x00000000,0));b.setTextColor(homeTab.equals(name)?BG:WHITE);tabs.addView(b,new LinearLayout.LayoutParams(0,dp(46),name.equals("Storage devices")?1.5f:1f));}content.addView(tabs);gap(content,8);
         LinearLayout filter=horizontal();rowButton(filter,favoritesOnly?"★ Favorites":"☆ Favorites",()->{favoritesOnly=!favoritesOnly;homeTab="Cameras";showHome();});rowButton(filter,groupFilter.isEmpty()?"Spaces":groupFilter,this::groupPicker);if(master())rowButton(filter,"Discover",this::discoverOnvif);content.addView(filter);gap(content,12);
         deviceCount=bold("MY DEVICES",14,GOLD);content.addView(deviceCount);gap(content,8);deviceList=vertical();content.addView(deviceList,lp(-1,-2));renderDevices();
@@ -395,7 +396,8 @@ public class MainActivity extends Activity {
             else new AlertDialog.Builder(this).setTitle("Hik-Connect integration").setMessage("Hikvision requires a registered Technology Partner, a Hik-Connect Team and issued access credentials (AK/SK). JAPZ does not yet have an approved Hik-Connect integration. Your personal Hik-Connect QR binding cannot be changed here.").setPositiveButton("Developer portal",(x,y)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tpp.hikvision.com/products/HC-Integration")))).setNegativeButton("Close",null).show();
         }).setNegativeButton("Back",(a,b)->addDeviceOptions()).show();
     }
-    void ezvizCloud(String initial){
+    void ezvizCloud(String initial){ezvizCloud(initial,1,false);}
+    void ezvizCloud(String initial,int initialChannel,boolean encryptedOnly){
         if(!masterOnly()||!signedIn())return;
         if(!EzvizCloud.configured()){
             new AlertDialog.Builder(this).setTitle("EZVIZ cloud not configured").setMessage("This installation does not contain a configured EZVIZ developer AppKey and SDK. An authorized build and a device-scoped EZVIZ access token are needed. No manufacturer cloud request has been made.").setPositiveButton("Developer setup",(a,b)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://isaopen.ezviz.com/")))).setNegativeButton("Close",null).show();return;
@@ -407,13 +409,17 @@ public class MainActivity extends Activity {
         LinearLayout f=vertical();f.setPadding(dp(16),dp(8),dp(16),dp(10));
         EditText sn=field(f,"Device serial number","Serial number",initial,InputType.TYPE_CLASS_TEXT);
         EditText token=field(f,"Authorized device-scoped access token","From your approved EZVIZ integration","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText code=field(f,"Verification code (if required)","Device label / encryption code","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText channel=field(f,"Camera channel","1","1",InputType.TYPE_CLASS_NUMBER);
-        TextView status=txt("Use your own authorized token. Do not enter an AppSecret. No token or verification code is saved by JAPZ.",12,MUTED);f.addView(status);
+        EditText code=field(f,"Video encryption / verification code","Current device encryption key","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);code.setSaveEnabled(false);token.setSaveEnabled(false);
+        CheckBox encrypted=new CheckBox(this);encrypted.setText("Encrypted video (verification code required)");encrypted.setTextColor(WHITE);encrypted.setChecked(encryptedOnly);f.addView(encrypted);
+        CheckBox reveal=new CheckBox(this);reveal.setText("Show verification code");reveal.setTextColor(WHITE);reveal.setOnCheckedChangeListener((v,on)->{code.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));code.setSelection(code.length());});f.addView(reveal);
+        EditText channel=field(f,"Camera channel","1",String.valueOf(initialChannel),InputType.TYPE_CLASS_NUMBER);
+        TextView status=txt("Use the device encryption key, not the JAPZ password. The code is passed only to the authorized SDK for this session; JAPZ does not save it. Do not enter an AppSecret.",12,MUTED);f.addView(status);
         SurfaceView surface=new SurfaceView(this);surface.setSecure(true);f.addView(surface,lp(-1,dp(190)));
         ScrollView scroll=new ScrollView(this);scroll.addView(f);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("EZVIZ cloud device").setView(scroll).setNegativeButton("Close",null).create();
         cloudDialog=dialog;
+        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        final int[] playGeneration={0};
         Button probe=button("Check cloud device",()->{}),add=button("Add to authorized account",()->{}),play=button("Live preview",()->{});
         f.addView(probe);gap(f,5);f.addView(add);gap(f,5);f.addView(play);
         // Each action requires explicit authorization and is tied to this dialog/session.
@@ -422,13 +428,13 @@ public class MainActivity extends Activity {
             String serial=QrDevice.parse(sn.getText().toString()).serial,access=token.getText().toString().trim(),verify=code.getText().toString().trim();
             int ch;try{ch=Integer.parseInt(channel.getText().toString());if(ch<1||ch>256)throw new NumberFormatException();}catch(Exception ex){toast("Enter a valid channel number.");return;}
             if(serial.isEmpty()||access.isEmpty()||access.length()>4096||verify.length()>128){toast("Enter device serial and authorized access token.");return;}
-            if(mode==1&&verify.isEmpty()){toast("Enter the device verification code before adding.");return;}
+            if((mode==1||(mode==2&&encrypted.isChecked()))&&verify.isEmpty()){code.requestFocus();code.setError("Enter the current device verification code");return;}
             if(mode==2&&!surface.getHolder().getSurface().isValid()){toast("Preview surface not ready.");return;}
             Runnable run=()->{
                 if(cloudDialog!=dialog||!signedIn()||!masterOnly())return;
                 probe.setEnabled(false);add.setEnabled(false);play.setEnabled(false);status.setText("Contacting EZVIZ cloud…");
                 if(mode==2){
-                    try{client.authorize(access);client.play(serial,ch,verify,surface.getHolder(),new Handler(Looper.getMainLooper(),msg->{if(cloudDialog==dialog&&signedIn()){if(msg.what==102)status.setText("Cloud live view verified");else if(msg.what==103)status.setText("Live view rejected. Verify cloud permission, channel and encryption code.");}return true;}));status.setText("Starting cloud preview…");}
+                    try{final int generation=++playGeneration[0];client.authorize(access);client.play(serial,ch,verify,surface.getHolder(),new Handler(Looper.getMainLooper(),msg->{if(cloudDialog==dialog&&signedIn()&&generation==playGeneration[0]){if(msg.what==102)status.setText("Cloud playback started — confirm the picture");else if(msg.what==103){int error=EzvizCloud.playErrorCode(msg.obj);if(error==400035||error==400036){encrypted.setChecked(true);code.setText("");reveal.setChecked(false);code.requestFocus();code.setError(error==400035?"Verification code required":"Incorrect verification code");status.setText("Enter the current video encryption code, then tap Live preview again. No automatic retries.");}else status.setText("Live view rejected. Check authorization, channel and network."+(error>0?" (Code "+error+")":""));}}return true;}));status.setText("Starting cloud preview…");code.setText("");reveal.setChecked(false);}
                     catch(Exception|LinkageError ex){status.setText("Cloud preview failed. Check SDK, token and device compatibility.");}
                     probe.setEnabled(true);add.setEnabled(true);play.setEnabled(true);return;
                 }
@@ -438,8 +444,8 @@ public class MainActivity extends Activity {
             if(mode==1)new AlertDialog.Builder(this).setTitle("Confirm cloud device addition").setMessage("Add this device to the account authorized by your token? Existing cloud ownership will not be changed or unbound.").setPositiveButton("Add",(x,y)->run.run()).setNegativeButton("Cancel",null).show();else run.run();
         };
         probe.setOnClickListener(v->action.accept(0));add.setOnClickListener(v->action.accept(1));play.setOnClickListener(v->action.accept(2));
-        dialog.setOnDismissListener(v->{token.setText("");code.setText("");if(cloudDialog==dialog){cloudDialog=null;cloudClient=null;}client.close();});
-        dialog.show();
+        dialog.setOnDismissListener(v->{playGeneration[0]++;token.setText("");code.setText("");if(cloudDialog==dialog){cloudDialog=null;cloudClient=null;}client.close();});
+        dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
     private android.app.Dialog connectionPanel(LinearLayout content,boolean bottom){
         android.app.Dialog d=new android.app.Dialog(this);
@@ -546,7 +552,7 @@ public class MainActivity extends Activity {
     }
     void recorderSettings(String key){
         if(!masterOnly())return;
-        new AlertDialog.Builder(this).setTitle("Recorder settings").setItems(new String[]{"Add more channels","Test connection","Remote viewing setup"},(a,b)->{ArrayList<Integer> list=recorderIndices(key);if(list.isEmpty())return;Device d=devices.get(list.get(0));if(b==0){if(!d.onvif.isEmpty())onvifLogin(d.onvif);else {Uri u=Uri.parse(d.url);int video=u.getPort()<0?554:u.getPort();String path=u.getPath();int brand=path!=null&&path.toLowerCase(Locale.ROOT).startsWith("/streaming/channels/")?0:path!=null&&path.equals("/cam/realmonitor")?1:2;directRecorder(u.getHost(),d.group,64,brand==0?8000:brand==1?37777:video,video,brand);}}else if(b==1)testRecorderRemote(key);else recorderRemoteSetup(key);}).setNegativeButton("Close",null).show();
+        new AlertDialog.Builder(this).setTitle("Recorder settings").setItems(new String[]{"Add more channels","Test connection","Remote viewing setup","Video encryption / verification code"},(a,b)->{ArrayList<Integer> list=recorderIndices(key);if(list.isEmpty())return;Device d=devices.get(list.get(0));if(b==0){if(!d.onvif.isEmpty())onvifLogin(d.onvif);else {Uri u=Uri.parse(d.url);int video=u.getPort()<0?554:u.getPort();String path=u.getPath();int brand=path!=null&&path.toLowerCase(Locale.ROOT).startsWith("/streaming/channels/")?0:path!=null&&path.equals("/cam/realmonitor")?1:2;directRecorder(u.getHost(),d.group,64,brand==0?8000:brand==1?37777:video,video,brand);}}else if(b==1)testRecorderRemote(key);else if(b==2)recorderRemoteSetup(key);else videoEncryptionSettings(d);}).setNegativeButton("Close",null).show();
     }
     void groupPicker(){java.util.TreeSet<String> groups=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(Device d:devices)if(canView(d)&&!d.group.isEmpty())groups.add(d.group);if(master())groups.addAll(spaces());java.util.ArrayList<String> names=new java.util.ArrayList<>();names.add("All groups");names.addAll(groups);new AlertDialog.Builder(this).setTitle("Camera groups").setItems(names.toArray(new String[0]),(a,b)->{groupFilter=b==0?"":names.get(b);recorderFilter="";homeTab="Cameras";showHome();}).setNegativeButton("Close",null).show();}
     void settingsMenu(){showSettings();}
@@ -598,7 +604,7 @@ public class MainActivity extends Activity {
         if(index<0||index>=devices.size()||!canView(devices.get(index))){showHome();return;}
         Device d=devices.get(index);selected=index;count=1;live=true;page="Camera";replayUrl=null;reset();dashboardBackground();
         LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);top.addView(button("‹",this::returnFromCamera),lp(dp(42),dp(44)));TextView title=bold(d.name,18,WHITE);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        if(master())top.addView(button("⚙",()->editDevice(index)),lp(dp(42),dp(44)));root.addView(top);gap(root,5);
+        if(master())top.addView(button("⚙",()->cameraVideoSettings(index)),lp(dp(42),dp(44)));root.addView(top);gap(root,5);
         android.widget.FrameLayout video=new android.widget.FrameLayout(this);video.setBackgroundColor(Color.BLACK);int videoHeight=Math.min((getResources().getDisplayMetrics().widthPixels-dp(32))*9/16,Math.max(dp(120),getResources().getDisplayMetrics().heightPixels*42/100));
         PlayerView pv=new PlayerView(this);pv.setUseController(false);pv.setKeepScreenOn(true);video.addView(pv,new android.widget.FrameLayout.LayoutParams(-1,-1));root.addView(video,lp(-1,videoHeight));
         TextView status=txt("Connecting…",12,GOLD);status.setPadding(dp(8),dp(6),dp(8),dp(6));status.setBackgroundColor(0x99000000);android.widget.FrameLayout.LayoutParams st=new android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.TOP);video.addView(status,st);
@@ -652,6 +658,28 @@ public class MainActivity extends Activity {
             if(authRejected(e)){fail(rtspDiagnostic(e));return;}
             if(!fallback(rtspDiagnostic(e)))fail(rtspDiagnostic(e));
         }
+    }
+    void cameraVideoSettings(int index){
+        if(!masterOnly()||index<0||index>=devices.size()||!canView(devices.get(index)))return;
+        Device d=devices.get(index);
+        new AlertDialog.Builder(this).setTitle("Camera settings").setItems(new String[]{"Edit camera connection","Video encryption / verification code"},(a,b)->{if(!canView(d))return;if(b==0)editDevice(index);else videoEncryptionSettings(d);}).setNegativeButton("Close",null).show();
+    }
+    int cloudChannel(Device d){
+        try{Uri u=Uri.parse(d.url);String path=u.getPath();if(path!=null&&path.toLowerCase(Locale.ROOT).startsWith("/streaming/channels/")){int n=Integer.parseInt(u.getLastPathSegment())/100;if(n>=1&&n<=256)return n;}
+            if(path!=null&&path.equals("/cam/realmonitor")){int n=Integer.parseInt(u.getQueryParameter("channel"));if(n>=1&&n<=256)return n;}
+        }catch(Exception ignored){}return 1;
+    }
+    void videoEncryptionSettings(Device d){
+        if(!masterOnly()||!signedIn()||!canView(d))return;
+        LinearLayout f=vertical();f.setPadding(dp(18),dp(16),dp(18),dp(16));f.setBackground(premium(false));
+        android.app.Dialog dialog=connectionPanel(f,false);
+        f.addView(bold("Video Encryption",22,WHITE));gap(f,8);
+        f.addView(txt(d.name,15,GOLD));gap(f,8);
+        f.addView(txt("If your NVR uses manufacturer stream encryption, use its current device verification code to unlock video through an authorized manufacturer SDK.",14,WHITE));gap(f,12);
+        f.addView(txt("Direct RTSP / compatibility player: proprietary encrypted streams cannot be unlocked by entering a code here. Video can be black or distorted for several reasons; encryption is one possibility.",13,MUTED));gap(f,12);
+        addTile(f,dialog,"◇","Encrypted EZVIZ live view",EzvizCloud.configured()?"Enter your authorized token, serial and encryption code":"Developer SDK configuration required",()->ezvizCloud("",cloudChannel(d),true));
+        addTile(f,dialog,"☁","Hik-Connect encryption","Official cloud integration required",()->new AlertDialog.Builder(this).setTitle("Hik-Connect video encryption").setMessage("Use the current device verification code in the official Hik-Connect app. JAPZ does not yet have an authorized Hikvision SDK/cloud player to decrypt this recorder's encrypted video. No encryption settings have been changed.").setPositiveButton("Official help",(a,b)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.hik-connect.com/views/terms/newHelp/helpAndroid/GUID-3931FDD6-822A-4559-A9BC-989048CF6B36.html")));}catch(Exception ignored){toast("Open the official Hik-Connect help.");}}).setNegativeButton("Close",null).show());
+        f.addView(txt("Keep encryption enabled. Never share your verification code in chat. VPN encryption protects network traffic but does not decrypt proprietary video.",12,MUTED));gap(f,6);f.addView(button("Close",dialog::dismiss),lp(-1,dp(46)));dialog.show();
     }
     private android.app.Dialog compatibilityDialog;
     private org.videolan.libvlc.LibVLC compatibilityLib;
