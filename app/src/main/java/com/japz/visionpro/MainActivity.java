@@ -532,9 +532,7 @@ public class MainActivity extends Activity {
             });
         }).show();
     }
-    void discoverOnvif(){
-        if(!masterOnly())return;
-        work("Discovering online NVRs and cameras (ONVIF + SADP)…",()->{
+    ArrayList<Onvif.LocalDevice> scanLocalRecorders() throws Exception {
             android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
             android.net.wifi.WifiManager.MulticastLock lock=wifi==null?null:wifi.createMulticastLock("JAPZ-device-discovery");
             android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
@@ -549,10 +547,13 @@ public class MainActivity extends Activity {
             try{
                 if(lock!=null)lock.acquire();
                 try{for(String url:Onvif.discover(selectedNetwork)){String host=Uri.parse(url).getHost();if(Onvif.privateIp(host))found.put(host,new Onvif.LocalDevice(host,"ONVIF device","Discovered",url,1,false));}}catch(Exception ignored){}
-                try{for(Onvif.LocalDevice row:Onvif.discoverSadp(selectedNetwork,iface)){Onvif.LocalDevice old=found.get(row.ip);found.put(row.ip,old==null?row:new Onvif.LocalDevice(row.ip,row.model,row.status,old.endpoint,row.count,true,row.serverPort));}}catch(Exception ignored){}
+                try{for(Onvif.LocalDevice row:Onvif.discoverSadp(selectedNetwork,iface)){Onvif.LocalDevice old=found.get(row.ip);found.put(row.ip,old==null?row:new Onvif.LocalDevice(row.ip,row.model,row.status,old.endpoint,row.count,true,row.serverPort,row.serial));}}catch(Exception ignored){}
                 return new ArrayList<>(found.values());
             }finally{if(lock!=null&&lock.isHeld())lock.release();}
-        },results->{
+    }
+    void discoverOnvif(){
+        if(!masterOnly())return;
+        work("Discovering online NVRs and cameras (ONVIF + SADP)…",this::scanLocalRecorders,results->{
             if(results.isEmpty()){new AlertDialog.Builder(this).setTitle("No online devices found").setMessage("Check Wi-Fi isolation and enable SADP or ONVIF on the NVR. Discovery may not cross subnets; use Check NVR IP for a routed network.").setPositiveButton("Check NVR IP",(a,b)->checkNvrIp()).setNeutralButton("Scan again",(a,b)->discoverOnvif()).setNegativeButton("Close",null).show();return;}
             LinearLayout list=vertical();list.setPadding(dp(12),dp(8),dp(12),dp(8));ScrollView scroll=new ScrollView(this);scroll.addView(list);
             AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Online Device ("+results.size()+")").setView(scroll).setNeutralButton("Scan again",(a,b)->discoverOnvif()).setPositiveButton("Check NVR IP",(a,b)->checkNvrIp()).setNegativeButton("Close",null).create();
@@ -621,7 +622,7 @@ public class MainActivity extends Activity {
         return "Video could not start ("+error.getErrorCodeName()+"). Try another active channel or H.264 stream; check recorder credentials.";
     }
     static final int QR_IMAGE=73;
-    void scanQr(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Scan camera QR").setItems(new String[]{"Scan with camera","Choose QR image from gallery","Enter connection address manually","Discover cameras on Wi-Fi"},(d,w)->{if(w==0){try{new com.google.zxing.integration.android.IntentIntegrator(this).setCaptureActivity(QrCaptureActivity.class).setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE).setPrompt("Align camera QR in the frame").setBeepEnabled(false).setOrientationLocked(false).initiateScan();}catch(Exception e){toast("Camera scanner unavailable. Try a saved QR image.");}}else if(w==1){try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,QR_IMAGE);}catch(Exception e){toast("Image picker unavailable.");}}else if(w==2)editDevice(-1);else discoverOnvif();}).setNegativeButton("Cancel",null).show();}
+    void scanQr(){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("Scan camera QR").setItems(new String[]{"Scan with camera","Choose QR image from gallery","Enter device serial number","Enter connection address manually","Discover cameras on Wi-Fi"},(d,w)->{if(w==0){try{new com.google.zxing.integration.android.IntentIntegrator(this).setCaptureActivity(QrCaptureActivity.class).setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE).setPrompt("Align camera QR in the frame").setBeepEnabled(false).setOrientationLocked(false).initiateScan();}catch(Exception e){toast("Camera scanner unavailable. Try a saved QR image.");}}else if(w==1){try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,QR_IMAGE);}catch(Exception e){toast("Image picker unavailable.");}}else if(w==2)manualSerial();else if(w==3)editDevice(-1);else discoverOnvif();}).setNegativeButton("Cancel",null).show();}
     String decodeQrImage(Uri uri)throws Exception{
         android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;
         try(java.io.InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new Exception();android.graphics.BitmapFactory.decodeStream(in,null,bounds);}
@@ -632,7 +633,47 @@ public class MainActivity extends Activity {
         if(bitmap==null)throw new Exception("Invalid image");
         try{int w=bitmap.getWidth(),h=bitmap.getHeight();int[] pixels=new int[w*h];bitmap.getPixels(pixels,0,w,0,0,w,h);com.google.zxing.LuminanceSource lum=new com.google.zxing.RGBLuminanceSource(w,h,pixels);java.util.Map<com.google.zxing.DecodeHintType,Object> hints=new java.util.EnumMap<>(com.google.zxing.DecodeHintType.class);hints.put(com.google.zxing.DecodeHintType.TRY_HARDER,Boolean.TRUE);hints.put(com.google.zxing.DecodeHintType.POSSIBLE_FORMATS,java.util.Collections.singletonList(com.google.zxing.BarcodeFormat.QR_CODE));for(com.google.zxing.LuminanceSource l:new com.google.zxing.LuminanceSource[]{lum,lum.invert()}){try{return new com.google.zxing.MultiFormatReader().decode(new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(l)),hints).getText();}catch(com.google.zxing.NotFoundException ignored){}}throw new Exception("No QR found. Use a clearer, closer image.");}finally{bitmap.recycle();}
     }
-    void handleQr(String raw){if(!masterOnly())return;if(raw==null||raw.trim().isEmpty()||raw.length()>4096){toast("Empty or oversized QR.");return;}Uri u=Uri.parse(raw.trim());if(validRtsp(u)){if(u.getUserInfo()!=null){String auth=u.getEncodedAuthority();Uri clean=u.buildUpon().encodedAuthority(auth.substring(auth.lastIndexOf('@')+1)).build();new AlertDialog.Builder(this).setTitle("RTSP connection found").setMessage("For safety, the embedded credentials will not be displayed or imported. Enter your camera login manually.").setPositiveButton("Continue",(d,w)->editDevice(-1,clean.toString())).setNegativeButton("Cancel",null).show();}else editDevice(-1,u.toString());return;}if(("http".equalsIgnoreCase(u.getScheme())||"https".equalsIgnoreCase(u.getScheme()))&&u.getHost()!=null&&u.getUserInfo()==null&&u.getFragment()==null&&u.getPath()!=null&&u.getPath().toLowerCase(Locale.ROOT).contains("/onvif/")){new AlertDialog.Builder(this).setTitle("ONVIF service detected").setMessage("Continue to enter the device credentials?").setPositiveButton("Continue",(d,w)->onvifLogin(u.toString())).setNegativeButton("Cancel",null).show();return;}new AlertDialog.Builder(this).setTitle("QR read successfully").setMessage("This QR is not an RTSP or ONVIF connection address. Manufacturer serial-number or cloud pairing codes cannot be connected without that manufacturer's authorized integration. If the device supports ONVIF or RTSP, use local discovery or enter the address manually.").setPositiveButton("Discover",(d,w)->discoverOnvif()).setNeutralButton("Manual setup",(d,w)->editDevice(-1)).setNegativeButton("Close",null).show();}
+    void handleQr(String raw){if(!masterOnly())return;if(raw==null||raw.trim().isEmpty()||raw.length()>4096){toast("Empty or oversized QR.");return;}Uri u=Uri.parse(raw.trim());if(validRtsp(u)){if(u.getUserInfo()!=null){String auth=u.getEncodedAuthority();Uri clean=u.buildUpon().encodedAuthority(auth.substring(auth.lastIndexOf('@')+1)).build();new AlertDialog.Builder(this).setTitle("RTSP connection found").setMessage("For safety, the embedded credentials will not be displayed or imported. Enter your camera login manually.").setPositiveButton("Continue",(d,w)->editDevice(-1,clean.toString())).setNegativeButton("Cancel",null).show();}else editDevice(-1,u.toString());return;}if(("http".equalsIgnoreCase(u.getScheme())||"https".equalsIgnoreCase(u.getScheme()))&&u.getHost()!=null&&u.getUserInfo()==null&&u.getFragment()==null&&u.getPath()!=null&&u.getPath().toLowerCase(Locale.ROOT).contains("/onvif/")){new AlertDialog.Builder(this).setTitle("ONVIF service detected").setMessage("Continue to enter the device credentials?").setPositiveButton("Continue",(d,w)->onvifLogin(u.toString())).setNegativeButton("Cancel",null).show();return;}showPairingPreview(QrDevice.parse(raw));}
+    void manualSerial(){
+        if(!masterOnly()||!signedIn())return;
+        LinearLayout f=vertical();f.setPadding(dp(18),dp(8),dp(18),dp(10));
+        EditText sn=field(f,"Device serial number","9-character serial from device label","",InputType.TYPE_CLASS_TEXT);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Enter device serial number").setView(f).setNegativeButton("Close",null).setPositiveButton("Continue",null).create();d.show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{QrDevice q=QrDevice.parse(sn.getText().toString());if(q.serial.isEmpty()){toast("Enter the short serial number printed on the device label.");return;}d.dismiss();showPairingPreview(q);});
+    }
+    void showPairingPreview(QrDevice q){
+        if(!masterOnly()||!signedIn())return;
+        android.app.Dialog d=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout page=vertical();page.setBackgroundColor(BG);page.setPadding(dp(16),dp(18),dp(16),dp(18));
+        LinearLayout nav=horizontal();nav.setGravity(Gravity.CENTER_VERTICAL);
+        Button back=button("‹",d::dismiss);back.setContentDescription("Back");nav.addView(back,lp(dp(48),dp(44)));
+        TextView title=bold("Add Device",22,WHITE);title.setGravity(Gravity.CENTER);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        Button help=button("?",()->new AlertDialog.Builder(this).setTitle("QR connection").setMessage("A serial number identifies a device, not permission to view its video. Add searches your authorized Wi-Fi for a matching recorder, then requests its device login. Cloud pairing is not available in this build.").setPositiveButton("OK",null).show());nav.addView(help,lp(dp(48),dp(44)));page.addView(nav);gap(page,24);
+        LinearLayout card=vertical();card.setGravity(Gravity.CENTER);card.setBackground(premium(false));card.setPadding(dp(14),dp(20),dp(14),dp(20));
+        card.addView(brandIcon(112));gap(card,12);TextView brand=bold(q.model.startsWith("DS-")||q.model.startsWith("iDS-")?"HIKVISION":"JAPZ VISION PRO",20,GOLD);brand.setGravity(Gravity.CENTER);card.addView(brand);page.addView(card,lp(-1,dp(220)));gap(page,18);
+        TextView name=bold(q.model.isEmpty()?"Scanned device":q.model,20,WHITE);name.setGravity(Gravity.CENTER);page.addView(name);
+        TextView serial=txt(q.serial.isEmpty()?"Serial number not recognized":"Serial: "+q.serial,15,MUTED);serial.setGravity(Gravity.CENTER);page.addView(serial);gap(page,12);
+        TextView status=txt("QR information only · not connected",13,GOLD);status.setGravity(Gravity.CENTER);page.addView(status);
+        page.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));
+        Button manual=button("Enter device IP manually",()->{d.dismiss();directRecorder("",q.model,8);});page.addView(manual,lp(-1,dp(48)));gap(page,8);
+        Button add=button("Add",()->{d.dismiss();if(q.serial.isEmpty())manualSerial();else findScannedRecorder(q);});add.setTextSize(19);add.setTextColor(0xff101010);add.setBackground(premium(true));page.addView(add,lp(-1,dp(54)));
+        d.setContentView(page);d.show();if(d.getWindow()!=null){d.getWindow().setLayout(-1,-1);d.getWindow().setStatusBarColor(BG);d.getWindow().setNavigationBarColor(BG);}
+    }
+    void findScannedRecorder(QrDevice q){
+        if(!masterOnly()||!signedIn())return;
+        work("Searching Wi-Fi for the scanned serial number…",()->{
+            ArrayList<Onvif.LocalDevice> matches=new ArrayList<>();
+            android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+            boolean wifi=false;if(cm!=null)for(android.net.Network n:cm.getAllNetworks()){android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(n);if(caps!=null&&caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)){wifi=true;break;}}
+            if(wifi)for(Onvif.LocalDevice row:scanLocalRecorders())if(q.matches(row.serial))matches.add(row);
+            return matches;
+        },matches->{
+            if(!masterOnly()||!signedIn())return;
+            if(matches.size()==1){Onvif.LocalDevice row=matches.get(0);new AlertDialog.Builder(this).setTitle("Matching local device found").setMessage(row.model+"\n"+row.ip+"\nEnter the authorized NVR device login to add video.").setPositiveButton("Continue",(a,b)->directRecorder(row.ip,row.model,row.count,row.serverPort,554,0)).setNegativeButton("Close",null).show();}
+            else new AlertDialog.Builder(this).setTitle(matches.isEmpty()?"No matching local device":"Multiple matching devices").setMessage("The QR serial is not uniquely reachable on this Wi-Fi. Cloud pairing requires the official manufacturer integration. You can select a discovered device or enter its private IP.").setPositiveButton("Online devices",(a,b)->discoverOnvif()).setNeutralButton("Enter IP",(a,b)->directRecorder("",q.model,8)).setNegativeButton("Close",null).show();
+        });
+    }
+
     void ptzDialog(Device d){if(!canView(d)||!allowed("ptz")){toast("PTZ permission required.");return;}if(d.onvif.isEmpty()||d.profile.isEmpty()){toast("Import this camera via ONVIF to enable PTZ controls.");return;}Uri uri=Uri.parse(d.url);String info=uri.getUserInfo();String[] creds=info==null?new String[]{"",""}:info.split(":",2);work("Connecting to PTZ service…",()->{Onvif c=new Onvif(d.onvif,creds[0],creds.length>1?creds[1]:"");c.connect();c.service(Onvif.PTZ);return c;},c->{LinearLayout panel=vertical();panel.setPadding(dp(16),dp(8),dp(16),dp(8));panel.addView(txt("Short movement steps • supported ONVIF PTZ profiles only",13,MUTED));java.util.concurrent.ExecutorService queue=java.util.concurrent.Executors.newSingleThreadExecutor();java.util.concurrent.atomic.AtomicBoolean busy=new java.util.concurrent.atomic.AtomicBoolean(false);class Move {void run(float x,float y,float z){if(!busy.compareAndSet(false,true)){toast("Wait for the current movement.");return;}queue.execute(()->{try{c.nudge(d.profile,x,y,z);runOnUiThread(()->toast("PTZ command accepted"));}catch(Exception e){runOnUiThread(()->toast("PTZ command rejected or unsupported."));}finally{busy.set(false);}});}}Move move=new Move();LinearLayout top=horizontal();rowButton(top,"↑",()->move.run(0,.15f,0));panel.addView(top);LinearLayout mid=horizontal();rowButton(mid,"←",()->move.run(-.15f,0,0));rowButton(mid,"↓",()->move.run(0,-.15f,0));rowButton(mid,"→",()->move.run(.15f,0,0));panel.addView(mid);LinearLayout zoom=horizontal();rowButton(zoom,"Zoom −",()->move.run(0,0,-.1f));rowButton(zoom,"Zoom +",()->move.run(0,0,.1f));panel.addView(zoom);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("PTZ • "+d.name).setView(panel).setPositiveButton("Close",null).create();dialog.setOnDismissListener(a->queue.shutdown());dialog.show();});}
     void releasePlayers(){for(ExoPlayer p:players)p.release();players.clear();}
     @Override protected void onStop(){super.onStop();foreground=false;handler.removeCallbacks(centralPoll);backgroundAt=android.os.SystemClock.elapsedRealtime();releasePlayers();}

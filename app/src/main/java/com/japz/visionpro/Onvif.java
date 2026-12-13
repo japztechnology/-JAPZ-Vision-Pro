@@ -70,9 +70,10 @@ final class Onvif {
         return msg.getBytes(StandardCharsets.UTF_8);
     }
     static final class LocalDevice {
-        final String ip,model,status,endpoint;final int count,serverPort;final boolean sadp;
+        final String ip,model,status,endpoint,serial;final int count,serverPort;final boolean sadp;
         LocalDevice(String i,String m,String s,String e,int c,boolean h){this(i,m,s,e,c,h,8000);}
-        LocalDevice(String i,String m,String s,String e,int c,boolean h,int port){ip=i;model=m;status=s;endpoint=e;count=c;sadp=h;serverPort=port;}
+        LocalDevice(String i,String m,String s,String e,int c,boolean h,int port){this(i,m,s,e,c,h,port,"");}
+        LocalDevice(String i,String m,String s,String e,int c,boolean h,int port,String sn){ip=i;model=m;status=s;endpoint=e;count=c;sadp=h;serverPort=port;serial=sn;}
     }
     static int positive(String text,int fallback,int max){try{int n=Integer.parseInt(text);return n>0&&n<=max?n:fallback;}catch(Exception e){return fallback;}}
     static LocalDevice parseSadp(byte[] raw,String peer,String id){
@@ -85,7 +86,9 @@ final class Onvif {
             String active=first(d,"Activated");
             String state="true".equalsIgnoreCase(active)?"Active":"false".equalsIgnoreCase(active)?"Inactive":"Activation unknown";
             int count=Math.max(1,Math.min(64,positive(first(d,"DigitalChannelNum"),0,1024)+positive(first(d,"AnalogChannelNum"),0,1024)));
-            return new LocalDevice(ip,model,state,"http://"+ip+":"+positive(first(d,"HttpPort"),80,65535)+"/onvif/device_service",count,true,positive(first(d,"CommandPort"),8000,65535));
+            String serial=first(d,"DeviceSN");if(serial.isEmpty())serial=first(d,"SerialNumber");if(serial.isEmpty())serial=first(d,"DeviceSerialNo");
+            if(!serial.matches("[A-Za-z0-9_/-]{1,128}"))serial="";
+            return new LocalDevice(ip,model,state,"http://"+ip+":"+positive(first(d,"HttpPort"),80,65535)+"/onvif/device_service",count,true,positive(first(d,"CommandPort"),8000,65535),serial);
         }catch(Exception ignored){return null;}
     }
     static List<LocalDevice> discoverSadp(android.net.Network network,String iface)throws Exception{
