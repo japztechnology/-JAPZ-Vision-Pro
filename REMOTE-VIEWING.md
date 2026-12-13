@@ -1,0 +1,7 @@
+# Remote viewing with a private subnet gateway
+
+This release supports up to 64 configured direct RTSP channels per NVR. A preview of one channel does not verify the others. The recorder list preserves all selected channels and plays manageable batches. ONVIF imports allow up to 64 profiles, which may not equal 64 physical cameras.
+
+Remote viewing uses the same saved private addresses over an authorized routed VPN. JAPZ does not supply a cloud relay or configure the VPN automatically. Use an always-on site computer or router that can already reach the recorder. Tailscale's subnet-router setup: https://tailscale.com/docs/features/subnet-routers/how-to/setup . For the example office recorders, advertise individual approved /32 routes (10.255.254.91/32 through 10.255.254.94/32 if all four are authorized) rather than the entire office network. Approve routes in the VPN administration console, restrict access to intended viewers and actual RTSP service ports, and authenticate the Android client with the authorized VPN account. Keep the gateway online. Do not forward NVR SDK or RTSP ports on a public router. On mobile data open Storage devices > recorder > Remote viewing / mobile data > Test remote connection. A TCP pass only confirms routing; open a camera to verify actual playback.
+
+Hik-Connect and EZVIZ cloud access without a VPN still requires approved manufacturer credentials and an operational cloud integration. No new vendor cloud functionality is claimed by this release.
