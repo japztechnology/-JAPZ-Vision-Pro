@@ -678,10 +678,10 @@ public class MainActivity extends Activity {
         if(master())header.addView(button("⚙",()->recorderSettings(key)),lp(dp(42),dp(44)));root.addView(header);gap(root,12);
         ScrollView scroll=new ScrollView(this);LinearLayout body=vertical();scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout status=vertical();status.setGravity(Gravity.CENTER);status.setPadding(dp(12),dp(18),dp(12),dp(18));status.setBackground(premium(false));status.addView(brandIcon(76));gap(status,10);
-        TextView headline=bold("Recorder added",21,WHITE);headline.setGravity(Gravity.CENTER);status.addView(headline);
-        TextView current=txt("Checking video service…",13,MUTED);current.setGravity(Gravity.CENTER);status.addView(current);gap(status,6);
+        TextView headline=bold("Live Cameras",21,WHITE);headline.setGravity(Gravity.CENTER);status.addView(headline);
+        TextView current=txt("Connecting to camera streams…",13,MUTED);current.setGravity(Gravity.CENTER);status.addView(current);gap(status,6);
         TextView tally=txt(indices.size()+" saved channels",13,GOLD);status.addView(tally);body.addView(status);gap(body,8);if(master()){Button remote=button("Remote viewing / mobile data",()->recorderRemoteSetup(key));remote.setBackground(premium(false));body.addView(remote,lp(-1,dp(46)));Button encryption=button("Stream encryption password / EZVIZ",()->videoEncryptionSettings(first));encryption.setBackground(premium(false));body.addView(encryption,lp(-1,dp(48)));}gap(body,16);
-        body.addView(bold("Connected Cameras",17,GOLD));gap(body,10);
+        body.addView(bold("Live Cameras • tap to expand",17,GOLD));gap(body,10);
         boolean hide=localProfile().getBoolean("recorder_favorites_only",false);
         for(int index:indices){Device d=devices.get(index);if(hide&&!d.favorite)continue;
             body.addView(previewCard(d),lp(-1,-2));gap(body,10);
@@ -692,7 +692,7 @@ public class MainActivity extends Activity {
         // A reachable service is not proof of successful authentication or live video.
         final Uri uri=Uri.parse(first.url);final int port=uri.getPort()<0?554:uri.getPort();
         new Thread(()->{boolean reachable=false;try(java.net.Socket sock=new java.net.Socket()){sock.connect(new java.net.InetSocketAddress(uri.getHost(),port),3000);reachable=true;}catch(Exception ignored){}final boolean ok=reachable;
-            runOnUiThread(()->{if(!signedIn()||isFinishing()||!page.equals("Recorder")||!recorderFilter.equals(key)||!current.isAttachedToWindow())return;current.setText(ok?"Video service reachable • select a camera":"Video service unreachable • check LAN or VPN");current.setTextColor(ok?0xff72d99b:GOLD);});}).start();
+            runOnUiThread(()->{if(!signedIn()||isFinishing()||!page.equals("Recorder")||!recorderFilter.equals(key)||!current.isAttachedToWindow())return;current.setText(ok?"Video service reachable • live previews loading":"Video service unreachable • check LAN or VPN");current.setTextColor(ok?0xff72d99b:GOLD);});}).start();
     }
     void recorderSettings(String key){
         if(!masterOnly())return;
@@ -824,7 +824,7 @@ public class MainActivity extends Activity {
             if(!active())return;
             String other=stream.equals(device.url)?substreamFor(device):device.url;
             if(!fallbackUsed&&!other.equals(stream)){fallbackUsed=true;stream=other;startAttempt();return;}
-            stop();status.setText(reason+" • check recorder login, channel, H.264/H.265 and LAN/VPN. Try standard player.");state(device,"Last stream: no video");
+            stop();status.setText(reason+" • check recorder login, channel, H.264/H.265 and LAN/VPN. Try standard player or manufacturer encrypted video.");state(device,"Last stream: no video");
         }
         void start(){fallbackUsed=false;startAttempt();}
         void startAttempt(){
@@ -1177,7 +1177,7 @@ public class MainActivity extends Activity {
         CheckBox eye=new CheckBox(this);eye.setText("Show password");eye.setTextColor(WHITE);eye.setOnCheckedChangeListener((v,on)->{pw.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));pw.setSelection(pw.length());});f.addView(eye);
         CheckBox more=new CheckBox(this);more.setText("Advanced video settings");more.setTextColor(GOLD);f.addView(more);f.addView(advanced);advanced.setVisibility(brandIndex==2||videoPort!=554?View.VISIBLE:View.GONE);more.setChecked(advanced.getVisibility()==View.VISIBLE);more.setOnCheckedChangeListener((v,on)->advanced.setVisibility(on?View.VISIBLE:View.GONE));
         brand.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){int last=brandIndex;public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){if(position!=last){service.setText(position==0?"8000":position==1?"37777":"554");last=position;}if(position==2)more.setChecked(true);}public void onNothingSelected(android.widget.AdapterView<?> parent){}});
-        f.addView(txt("Use the NVR device login, not your JAPZ account. Video connects by RTSP; the server port is tested separately. ONVIF is not required.",12,MUTED));
+        f.addView(txt("Enter your NVR device login, not your JAPZ account. Connect saves the configured channels and opens live cameras automatically. Ordinary LAN/VPN RTSP needs no developer account.",12,MUTED));
         ScrollView sc=new ScrollView(this);sc.addView(f);
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Add by IP / Port").setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();d.show();
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -1200,7 +1200,7 @@ public class MainActivity extends Activity {
             work("Testing device server and RTSP video ports…",()->new boolean[]{Onvif.portReachable(host,sdk),Onvif.portReachable(host,p)},reachable->{
                 String status="Device server "+sdk+": "+(reachable[0]?"reachable":"not reachable")+"\nRTSP video "+p+": "+(reachable[1]?"reachable":"not reachable");
                 if(reachable[1]){
-                    new AlertDialog.Builder(this).setTitle("Recorder port reachable — video unverified").setMessage(status+"\n\nA reachable port does not confirm video or login. Preview an active channel first. You may save unchecked channels if your recorder needs the compatibility decoder.").setPositiveButton("Preview video",(x,y)->chooseDirectPreview(rows)).setNeutralButton("Save unchecked",(x,y)->importDirect(rows,-1)).setNegativeButton("Close",null).show();
+                    saveDirectAndOpen(rows);
                 }else{
                     new AlertDialog.Builder(this).setTitle("Video port not reachable").setMessage(status+"\n\n"+(reachable[0]?"The server port responds, but Android does not have the manufacturer SDK to play through that port. Check the actual RTSP port on the recorder.":"Check recorder address, firewall and LAN/VPN route.")).setPositiveButton("Edit connection",(x,y)->directRecorder(host,label,n,sdk,p,selectedBrand)).setNegativeButton("Close",null).show();
                 }
@@ -1240,6 +1240,24 @@ public class MainActivity extends Activity {
         });
         try{player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(substream?substreamFor(chosen):chosen.url)));player.prepare();player.play();}
         catch(Exception e){state.setText("Unable to start preview.");}
+    }
+    // Normal Connect flow: save configured channels once, preserve existing camera IDs,
+    // then open the recorder's live list. Never mark the port test as proof of video.
+    private void saveDirectAndOpen(ArrayList<Device> rows){
+        if(!masterOnly()||!signedIn()||rows.isEmpty())return;
+        ArrayList<Device> original=new ArrayList<>(devices);int added=0;Device first=null;
+        for(Device row:rows){
+            Device match=null;
+            for(Device old:devices)if(old.url.equals(row.url)){match=old;break;}
+            if(match==null){devices.add(row);match=row;added++;}
+            if(first==null&&canView(match))first=match;
+        }
+        if(added>0&&!save()){devices.clear();devices.addAll(original);return;}
+        if(first==null){showHome();toast("No authorized saved channels.");return;}
+        String key=recorderKey(first);selected=devices.indexOf(first);lowBandwidth=true;full=false;replayUrl=null;
+        if(key.isEmpty()){openSavedLive(first);return;}
+        localProfile().edit().putBoolean("camera_previews_v1",true).putBoolean("recorder_favorites_only",false).apply();
+        showRecorder(key);toast(added+" new channels saved • opening live video");
     }
     void importDirect(ArrayList<Device> rows,int verified){
         if(!masterOnly()||!signedIn()||rows.isEmpty()||verified>=rows.size()||verified< -1)return;
