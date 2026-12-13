@@ -370,6 +370,7 @@ public class MainActivity extends Activity {
         addTile(list,dialog,"▣","Scan QR code","Use the camera to scan the device label",this::startQrCamera);
         addTile(list,dialog,"◎","Online devices","Find cameras and NVRs on your Wi-Fi",this::discoverOnvif);
         addTile(list,dialog,"＋","IP address / port","Enter device IP, username and password",()->directRecorder(""));
+        addTile(list,dialog,"☁","Cloud / serial number","EZVIZ cloud developer connection or Hik-Connect setup",()->cloudProviders(""));
         addTile(list,dialog,"#","Serial number","Enter the serial printed on your device",this::manualSerial);
         addTile(list,dialog,"▤","QR image","Choose a saved QR code from gallery",this::pickQrImage);
         list.addView(txt("MORE OPTIONS",11,GOLD));gap(list,7);
@@ -377,6 +378,67 @@ public class MainActivity extends Activity {
         addTile(list,dialog,"▤","Create new space","Organize your cameras into groups",this::createSpace);
         addTile(list,dialog,"◎","Share devices","Family & Guests",this::showSharing);
         dialog.setContentView(panel);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(BG);dialog.getWindow().setNavigationBarColor(BG);}
+    }
+    private AlertDialog cloudDialog;
+    private EzvizCloud cloudClient;
+    private void closeCloud(){
+        AlertDialog old=cloudDialog;cloudDialog=null;
+        if(old!=null&&old.isShowing())old.dismiss();
+        EzvizCloud client=cloudClient;cloudClient=null;
+        if(client!=null)client.close();
+    }
+    void cloudProviders(String serial){
+        if(!masterOnly()||!signedIn())return;
+        new AlertDialog.Builder(this).setTitle("Cloud connection").setItems(new String[]{"EZVIZ — authorized developer connection","Hik-Connect — Teams integration setup"},(a,b)->{
+            if(b==0)ezvizCloud(serial);
+            else new AlertDialog.Builder(this).setTitle("Hik-Connect integration").setMessage("Hikvision requires a registered Technology Partner, a Hik-Connect Team and issued access credentials (AK/SK). JAPZ does not yet have an approved Hik-Connect integration. Your personal Hik-Connect QR binding cannot be changed here.").setPositiveButton("Developer portal",(x,y)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tpp.hikvision.com/products/HC-Integration")))).setNegativeButton("Close",null).show();
+        }).setNegativeButton("Back",(a,b)->addDeviceOptions()).show();
+    }
+    void ezvizCloud(String initial){
+        if(!masterOnly()||!signedIn())return;
+        if(!EzvizCloud.configured()){
+            new AlertDialog.Builder(this).setTitle("EZVIZ cloud not configured").setMessage("This installation does not contain a configured EZVIZ developer AppKey and SDK. An authorized build and a device-scoped EZVIZ access token are needed. No manufacturer cloud request has been made.").setPositiveButton("Developer setup",(a,b)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://isaopen.ezviz.com/")))).setNegativeButton("Close",null).show();return;
+        }
+        closeCloud();
+        final EzvizCloud client;
+        try{client=new EzvizCloud(getApplication());}catch(Exception|LinkageError ex){toast("EZVIZ SDK initialization failed. Check developer build configuration.");return;}
+        cloudClient=client;
+        LinearLayout f=vertical();f.setPadding(dp(16),dp(8),dp(16),dp(10));
+        EditText sn=field(f,"Device serial number","Serial number",initial,InputType.TYPE_CLASS_TEXT);
+        EditText token=field(f,"Authorized device-scoped access token","From your approved EZVIZ integration","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText code=field(f,"Verification code (if required)","Device label / encryption code","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText channel=field(f,"Camera channel","1","1",InputType.TYPE_CLASS_NUMBER);
+        TextView status=txt("Use your own authorized token. Do not enter an AppSecret. No token or verification code is saved by JAPZ.",12,MUTED);f.addView(status);
+        SurfaceView surface=new SurfaceView(this);surface.setSecure(true);f.addView(surface,lp(-1,dp(190)));
+        ScrollView scroll=new ScrollView(this);scroll.addView(f);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("EZVIZ cloud device").setView(scroll).setNegativeButton("Close",null).create();
+        cloudDialog=dialog;
+        Button probe=button("Check cloud device",()->{}),add=button("Add to authorized account",()->{}),play=button("Live preview",()->{});
+        f.addView(probe);gap(f,5);f.addView(add);gap(f,5);f.addView(play);
+        // Each action requires explicit authorization and is tied to this dialog/session.
+        java.util.function.IntConsumer action=mode->{
+            if(cloudDialog!=dialog||!signedIn()||!masterOnly())return;
+            String serial=QrDevice.parse(sn.getText().toString()).serial,access=token.getText().toString().trim(),verify=code.getText().toString().trim();
+            int ch;try{ch=Integer.parseInt(channel.getText().toString());if(ch<1||ch>256)throw new NumberFormatException();}catch(Exception ex){toast("Enter a valid channel number.");return;}
+            if(serial.isEmpty()||access.isEmpty()||access.length()>4096||verify.length()>128){toast("Enter device serial and authorized access token.");return;}
+            if(mode==1&&verify.isEmpty()){toast("Enter the device verification code before adding.");return;}
+            if(mode==2&&!surface.getHolder().getSurface().isValid()){toast("Preview surface not ready.");return;}
+            Runnable run=()->{
+                if(cloudDialog!=dialog||!signedIn()||!masterOnly())return;
+                probe.setEnabled(false);add.setEnabled(false);play.setEnabled(false);status.setText("Contacting EZVIZ cloud…");
+                if(mode==2){
+                    try{client.authorize(access);client.play(serial,ch,verify,surface.getHolder(),new Handler(Looper.getMainLooper(),msg->{if(cloudDialog==dialog&&signedIn()){if(msg.what==102)status.setText("Cloud live view verified");else if(msg.what==103)status.setText("Live view rejected. Verify cloud permission, channel and encryption code.");}return true;}));status.setText("Starting cloud preview…");}
+                    catch(Exception|LinkageError ex){status.setText("Cloud preview failed. Check SDK, token and device compatibility.");}
+                    probe.setEnabled(true);add.setEnabled(true);play.setEnabled(true);return;
+                }
+                new Thread(()->{String message;try{client.authorize(access);message=mode==0?client.probe(serial):client.add(serial,verify)?"Device added to authorized EZVIZ account. Select Live preview.":"EZVIZ did not confirm device addition.";}catch(Exception|LinkageError ex){message=EzvizCloud.safeError(ex);}
+                    final String result=message;runOnUiThread(()->{if(cloudDialog!=dialog||!signedIn())return;status.setText(result);probe.setEnabled(true);add.setEnabled(true);play.setEnabled(true);});}).start();
+            };
+            if(mode==1)new AlertDialog.Builder(this).setTitle("Confirm cloud device addition").setMessage("Add this device to the account authorized by your token? Existing cloud ownership will not be changed or unbound.").setPositiveButton("Add",(x,y)->run.run()).setNegativeButton("Cancel",null).show();else run.run();
+        };
+        probe.setOnClickListener(v->action.accept(0));add.setOnClickListener(v->action.accept(1));play.setOnClickListener(v->action.accept(2));
+        dialog.setOnDismissListener(v->{token.setText("");code.setText("");if(cloudDialog==dialog){cloudDialog=null;cloudClient=null;}client.close();});
+        dialog.show();
     }
     void advancedAdd(){
         if(!masterOnly()||!signedIn())return;
@@ -702,13 +764,14 @@ public class MainActivity extends Activity {
         LinearLayout nav=horizontal();nav.setGravity(Gravity.CENTER_VERTICAL);
         Button back=button("‹",d::dismiss);back.setContentDescription("Back");nav.addView(back,lp(dp(48),dp(44)));
         TextView title=bold("Add Device",22,WHITE);title.setGravity(Gravity.CENTER);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        Button help=button("?",()->new AlertDialog.Builder(this).setTitle("QR connection").setMessage("A serial number identifies a device, not permission to view its video. Add searches your authorized Wi-Fi for a matching recorder, then requests its device login. Cloud pairing is not available in this build.").setPositiveButton("OK",null).show());nav.addView(help,lp(dp(48),dp(44)));page.addView(nav);gap(page,24);
+        Button help=button("?",()->new AlertDialog.Builder(this).setTitle("QR connection").setMessage("A serial number identifies a device, not permission to view its video. Add searches your authorized Wi-Fi for a matching recorder, then requests its device login. Cloud connection requires an approved manufacturer integration. Use Connect via cloud to check provider setup.").setPositiveButton("OK",null).show());nav.addView(help,lp(dp(48),dp(44)));page.addView(nav);gap(page,24);
         LinearLayout card=vertical();card.setGravity(Gravity.CENTER);card.setBackground(premium(false));card.setPadding(dp(14),dp(20),dp(14),dp(20));
         card.addView(brandIcon(112));gap(card,12);TextView brand=bold(q.model.startsWith("DS-")||q.model.startsWith("iDS-")?"HIKVISION":"JAPZ VISION PRO",20,GOLD);brand.setGravity(Gravity.CENTER);card.addView(brand);page.addView(card,lp(-1,dp(220)));gap(page,18);
         TextView name=bold(q.model.isEmpty()?"Scanned device":q.model,20,WHITE);name.setGravity(Gravity.CENTER);page.addView(name);
         TextView serial=txt(q.serial.isEmpty()?"Serial number not recognized":"Serial: "+q.serial,15,MUTED);serial.setGravity(Gravity.CENTER);page.addView(serial);gap(page,12);
         TextView status=txt("QR information only · not connected",13,GOLD);status.setGravity(Gravity.CENTER);page.addView(status);
         page.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));
+        Button cloud=button("Connect via cloud",()->{d.dismiss();cloudProviders(q.serial);});page.addView(cloud,lp(-1,dp(48)));gap(page,8);
         Button manual=button("Enter device IP manually",()->{d.dismiss();directRecorder("",q.model,8);});page.addView(manual,lp(-1,dp(48)));gap(page,8);
         Button add=button("Add",()->{d.dismiss();if(q.serial.isEmpty())manualSerial();else findScannedRecorder(q);});add.setTextSize(19);add.setTextColor(0xff101010);add.setBackground(premium(true));page.addView(add,lp(-1,dp(54)));
         d.setContentView(page);d.show();if(d.getWindow()!=null){d.getWindow().setLayout(-1,-1);d.getWindow().setStatusBarColor(BG);d.getWindow().setNavigationBarColor(BG);}
@@ -729,7 +792,7 @@ public class MainActivity extends Activity {
     }
 
     void ptzDialog(Device d){if(!canView(d)||!allowed("ptz")){toast("PTZ permission required.");return;}if(d.onvif.isEmpty()||d.profile.isEmpty()){toast("Import this camera via ONVIF to enable PTZ controls.");return;}Uri uri=Uri.parse(d.url);String info=uri.getUserInfo();String[] creds=info==null?new String[]{"",""}:info.split(":",2);work("Connecting to PTZ service…",()->{Onvif c=new Onvif(d.onvif,creds[0],creds.length>1?creds[1]:"");c.connect();c.service(Onvif.PTZ);return c;},c->{LinearLayout panel=vertical();panel.setPadding(dp(16),dp(8),dp(16),dp(8));panel.addView(txt("Short movement steps • supported ONVIF PTZ profiles only",13,MUTED));java.util.concurrent.ExecutorService queue=java.util.concurrent.Executors.newSingleThreadExecutor();java.util.concurrent.atomic.AtomicBoolean busy=new java.util.concurrent.atomic.AtomicBoolean(false);class Move {void run(float x,float y,float z){if(!busy.compareAndSet(false,true)){toast("Wait for the current movement.");return;}queue.execute(()->{try{c.nudge(d.profile,x,y,z);runOnUiThread(()->toast("PTZ command accepted"));}catch(Exception e){runOnUiThread(()->toast("PTZ command rejected or unsupported."));}finally{busy.set(false);}});}}Move move=new Move();LinearLayout top=horizontal();rowButton(top,"↑",()->move.run(0,.15f,0));panel.addView(top);LinearLayout mid=horizontal();rowButton(mid,"←",()->move.run(-.15f,0,0));rowButton(mid,"↓",()->move.run(0,-.15f,0));rowButton(mid,"→",()->move.run(.15f,0,0));panel.addView(mid);LinearLayout zoom=horizontal();rowButton(zoom,"Zoom −",()->move.run(0,0,-.1f));rowButton(zoom,"Zoom +",()->move.run(0,0,.1f));panel.addView(zoom);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("PTZ • "+d.name).setView(panel).setPositiveButton("Close",null).create();dialog.setOnDismissListener(a->queue.shutdown());dialog.show();});}
-    void releasePlayers(){for(ExoPlayer p:players)p.release();players.clear();}
+    void releasePlayers(){closeCloud();for(ExoPlayer p:players)p.release();players.clear();}
     @Override protected void onStop(){super.onStop();foreground=false;handler.removeCallbacks(centralPoll);backgroundAt=android.os.SystemClock.elapsedRealtime();releasePlayers();}
     @Override protected void onPostResume(){super.onPostResume();if(!isFinishing()&&signedIn())UpdateChecker.resume(this);}
     @Override protected void onPause(){UpdateChecker.pause(this);super.onPause();}

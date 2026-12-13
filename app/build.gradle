@@ -6,11 +6,13 @@ if (japzServer) {
         throw new GradleException('JAPZ_SERVER_URL must be a trusted HTTPS base URL without credentials, query or fragment.')
     }
 }
+def ezvizKey = (System.getenv('JAPZ_EZVIZ_APP_KEY') ?: '').trim()
+if (ezvizKey && !(ezvizKey ==~ /[A-Za-z0-9_-]{8,128}/)) throw new GradleException('Invalid EZVIZ AppKey format')
 android {
     buildFeatures { buildConfig true }
     namespace 'com.japz.visionpro'
     compileSdk 35
-    defaultConfig { applicationId 'com.japz.visionpro'; minSdk 26; targetSdk 35; versionCode 39; versionName '13.13'; buildConfigField 'String', 'JAPZ_SERVER_URL', '"' + japzServer + '"' }
+    defaultConfig { applicationId 'com.japz.visionpro'; minSdk 26; targetSdk 35; versionCode 40; versionName '13.14'; buildConfigField 'String', 'EZVIZ_APP_KEY', '"' + ezvizKey + '"'; buildConfigField 'String', 'JAPZ_SERVER_URL', '"' + japzServer + '"' }
     signingConfigs {
         release {
             if (System.getenv('JAPZ_KEYSTORE_PATH')) {
@@ -26,6 +28,8 @@ android {
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 dependencies {
+    // Opt-in only: official EZVIZ SDK, not included in ordinary LAN releases.
+    if (ezvizKey) implementation 'io.github.ezviz-open:ezviz-sdk:5.13'
     implementation 'androidx.core:core:1.15.0'
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     implementation 'androidx.media3:media3-exoplayer:1.5.1'
