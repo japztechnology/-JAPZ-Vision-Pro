@@ -763,7 +763,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<devices.size();i++){
             Device actual=devices.get(i);if(actual.url.equals(requested.url)&&canView(actual)){
                 recorderFilter=recorderKey(actual);selected=i;count=1;full=false;replayUrl=null;
-                localProfile().edit().putBoolean("standard_live_player",!actual.verifiedStream.isEmpty()).apply();showLive();return;
+                localProfile().edit().putBoolean("standard_live_player",true).apply();showLive();return;
             }
         }
         showHome();toast("No authorized saved camera available.");
@@ -839,7 +839,7 @@ public class MainActivity extends Activity {
                 });
                 org.videolan.libvlc.Media media=new org.videolan.libvlc.Media(lib,Uri.parse(stream));try{media.setHWDecoderEnabled(!software,false);p.setMedia(media);}finally{media.release();}
                 p.setVolume(mute?0:100);p.play();handler.postDelayed(timeout,22000);
-            }catch(Exception|LinkageError ex){stop();status.setText("Native decoder unavailable. Switching to standard player…");handler.post(()->{if(active()){localProfile().edit().putBoolean("standard_live_player",true).apply();showLive();}});}
+            }catch(Exception|LinkageError ex){stop();status.setText("Compatibility decoder unavailable • use standard player");}
         }
         void switchStream(){if(!active())return;String other=stream.equals(device.url)?substreamFor(device):device.url;if(!other.equals(stream)){stream=other;start();}}
         void switchDecoder(){if(active()){software=!software;start();}}
@@ -868,13 +868,13 @@ public class MainActivity extends Activity {
         if(master()){Button encryption=button("Video encryption / verification code",()->videoEncryptionSettings(d));encryption.setBackground(premium(false));content.addView(encryption,lp(-1,dp(48)));}
         LinearLayout tabs=horizontal();rowButton(tabs,"Live Video",()->{});if(master())rowButton(tabs,"Playback",()->{if(!d.onvif.isEmpty())onvifLogin(d.onvif);else manualReplay();});rowButton(tabs,"Events",this::showEvents);root.addView(tabs);
         content.addView(button("Use software live player",()->{localProfile().edit().putBoolean("standard_live_player",false).apply();showLive();}),lp(-1,dp(46)));
-        attempt.begin(preferredLiveStream(d),true);
+        attempt.autoCompatibility=true;attempt.begin(preferredLiveStream(d),true);
     }
     // One bounded fallback per explicit play/reconnect. Never retry rejected credentials.
     private final class LiveAttempt implements Player.Listener {
         final Device device;final ExoPlayer player;final TextView status;Button quality;
-        String current="";boolean fallbackUsed=false,seenFrame=false,failed=false;
-        final Runnable timeout=()->{if(active()&&!seenFrame&&!failed){if(!fallback("No video frame received"))fail("No video frame received. Check camera channel, H.264 encoding and LAN/VPN route.");}};
+        String current="";boolean fallbackUsed=false,seenFrame=false,failed=false,autoCompatibility=false;
+        final Runnable timeout=()->{if(active()&&!seenFrame&&!failed){if(!fallback("No video frame received"))finishFailure("No video frame received. Check camera channel, H.264 encoding and LAN/VPN route.");}};
         LiveAttempt(Device d,ExoPlayer p,TextView t){device=d;player=p;status=t;p.addListener(this);}
         boolean active(){return players.contains(player)&&canView(device)&&!isFinishing()&&!isDestroyed();}
         String alternate(){String sub=substreamFor(device);return current.equals(device.url)?sub:device.url;}
@@ -894,12 +894,16 @@ public class MainActivity extends Activity {
                 player.stop();player.clearMediaItems();
                 player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(url)));
                 player.prepare();player.play();handler.postDelayed(timeout,18000);
-            }catch(Exception ex){fail("Unable to start video. Check the saved stream address.");}
+            }catch(Exception ex){finishFailure("Unable to start video. Check the saved stream address.");}
         }
         void switchQuality(){if(!active())return;String other=alternate();if(!other.equals(current))begin(other,false);}
         void fail(String message){handler.removeCallbacks(timeout);failed=true;label(message,GOLD);state(device,"Last stream: error");}
+        void finishFailure(String message){
+            if(!active()||failed)return;boolean tryNative=autoCompatibility&&!seenFrame&&count==1&&!full&&page.equals("Camera");fail(message);
+            if(tryNative){autoCompatibility=false;label("Trying compatibility decoder…",GOLD);handler.post(()->{if(active()&&count==1&&page.equals("Camera")&&selected>=0&&selected<devices.size()&&devices.get(selected)==device){localProfile().edit().putBoolean("standard_live_player",false).apply();showLive();}});}
+        }
         public void onPlaybackStateChanged(int v){
-            if(!active()||failed)return;if(v==Player.STATE_BUFFERING)label("Buffering · "+(current.equals(device.url)?"main":"substream"),GOLD);else if(v==Player.STATE_ENDED)fail("Stream ended — tap Reconnect");
+            if(!active()||failed)return;if(v==Player.STATE_BUFFERING)label("Buffering · "+(current.equals(device.url)?"main":"substream"),GOLD);else if(v==Player.STATE_ENDED){if(!seenFrame&&!fallback("Stream ended"))finishFailure("Stream ended before video");else if(seenFrame)fail("Stream ended — tap Reconnect");}
         }
         public void onRenderedFirstFrame(){
             if(!active()||failed)return;seenFrame=true;handler.removeCallbacks(timeout);label("Video frames received · "+(current.equals(device.url)?"Main":"Substream"),GOLD);state(device,"Video frames received — picture not verified");
@@ -907,7 +911,7 @@ public class MainActivity extends Activity {
         public void onPlayerError(PlaybackException e){
             if(!active())return;handler.removeCallbacks(timeout);
             if(authRejected(e)){fail(rtspDiagnostic(e));return;}
-            if(!fallback(rtspDiagnostic(e)))fail(rtspDiagnostic(e));
+            if(!fallback(rtspDiagnostic(e)))finishFailure(rtspDiagnostic(e));
         }
     }
     void cameraVideoSettings(int index){
@@ -1000,7 +1004,7 @@ public class MainActivity extends Activity {
         ArrayList<PreviewCard> wanted=new ArrayList<>();
         for(PreviewCard c:previewCards){
             android.graphics.Rect visible=new android.graphics.Rect();
-            if(canView(c.device)&&c.frame.isShown()&&c.frame.getGlobalVisibleRect(visible)&&visible.height()>=Math.max(dp(60),c.frame.getHeight()/3)&&wanted.size()<2)wanted.add(c);
+            if(canView(c.device)&&c.frame.isShown()&&c.frame.getGlobalVisibleRect(visible)&&visible.height()>=Math.max(dp(60),c.frame.getHeight()/3)&&wanted.size()<1)wanted.add(c);
         }
         for(PreviewCard c:previewCards)if(!wanted.contains(c))c.stop();
         for(int k=0;k<wanted.size();k++)wanted.get(k).activate(k);
@@ -1010,7 +1014,7 @@ public class MainActivity extends Activity {
     private void stopPreviewPlayback(){handler.removeCallbacks(previewTick);for(PreviewCard c:previewCards)c.stop();}
     private void watchPreview(Device d){
         if(!canView(d))return;int index=devices.indexOf(d);if(index<0)return;
-        recorderFilter=recorderKey(d);selected=index;count=1;full=false;localProfile().edit().putBoolean("standard_live_player",!d.verifiedStream.isEmpty()).apply();showLive();
+        recorderFilter=recorderKey(d);selected=index;count=1;full=false;localProfile().edit().putBoolean("standard_live_player",true).apply();showLive();
     }
     private View previewCard(Device d){
         android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
@@ -1043,19 +1047,43 @@ public class MainActivity extends Activity {
         }).setNegativeButton("Close",null).show();
     }
     private final class PreviewCard {
-        final Device device;final android.widget.FrameLayout frame;final TextView placeholder,status;GridStream session;boolean unavailable;
+        final Device device;final android.widget.FrameLayout frame;final TextView placeholder,status;
+        GridStream session;ExoPlayer standard;PlayerView standardView;boolean unavailable,received;
+        final Runnable deadline=()->{if(standard!=null&&!received&&active())nativeFallback();};
         PreviewCard(Device d,android.widget.FrameLayout f,TextView ph,TextView st){device=d;frame=f;placeholder=ph;status=st;}
+        boolean active(){return foreground&&signedIn()&&canView(device)&&frame.isAttachedToWindow()&&previewCards.contains(this)&&!isFinishing()&&!isDestroyed();}
         void activate(int order){
-            if(session!=null||unavailable||!foreground||!canView(device)||!frame.isAttachedToWindow())return;
+            if(session!=null||standard!=null||unavailable||!active())return;
+            try{
+                PlayerView view=new PlayerView(MainActivity.this);standardView=view;view.setUseController(false);view.setKeepScreenOn(true);
+                frame.addView(view,0,new android.widget.FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);view.setOnClickListener(v->watchPreview(device));
+                final ExoPlayer p=new ExoPlayer.Builder(MainActivity.this).build();standard=p;players.add(p);view.setPlayer(p);p.setVolume(0);received=false;
+                p.addListener(new Player.Listener(){
+                    public void onRenderedFirstFrame(){if(standard==p&&active()){received=true;handler.removeCallbacks(deadline);status.setText("Live preview • frames received");}}
+                    public void onPlayerError(PlaybackException e){if(standard!=p||!active())return;boolean rejected=authRejected(e);handler.post(()->{if(standard!=p||!active())return;if(rejected){stopStandard();unavailable=true;placeholder.setVisibility(View.VISIBLE);status.setText("NVR login rejected • check credentials");}else nativeFallback();});}
+                    public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED&&standard==p&&active())handler.post(()->{if(standard==p&&active())nativeFallback();});}
+                });
+                status.setText("Connecting • preview");
+                p.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(substreamFor(device))));p.prepare();p.play();handler.postDelayed(deadline,15000);
+            }catch(Exception|LinkageError ex){nativeFallback();}
+        }
+        void stopStandard(){
+            handler.removeCallbacks(deadline);ExoPlayer old=standard;standard=null;received=false;
+            PlayerView v=standardView;standardView=null;if(v!=null){v.setPlayer(null);frame.removeView(v);}
+            if(old!=null){players.remove(old);try{old.release();}catch(Exception ignored){}}
+        }
+        void nativeFallback(){
+            stopStandard();if(!active()||session!=null)return;
             try{
                 org.videolan.libvlc.util.VLCVideoLayout view=new org.videolan.libvlc.util.VLCVideoLayout(MainActivity.this);view.setBackgroundColor(Color.BLACK);
-                frame.addView(view,0,new android.widget.FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);
-                view.setOnClickListener(v->watchPreview(device));
-                session=new GridStream(device,view,status,order,true);gridStreams.add(session);handler.postDelayed(session.launch,300L+order*800L);
+                frame.addView(view,0,new android.widget.FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);view.setOnClickListener(v->watchPreview(device));
+                session=new GridStream(device,view,status,0,true);gridStreams.add(session);handler.postDelayed(session.launch,300);
             }catch(Exception|LinkageError ex){stop();unavailable=true;status.setText("Preview unavailable • tap to open");}
         }
         void stop(){
-            unavailable=false;GridStream old=session;session=null;if(old!=null){gridStreams.remove(old);old.close();frame.removeView(old.view);placeholder.setVisibility(View.VISIBLE);status.setText("Tap to view • preview paused");}
+            boolean had=standard!=null||session!=null||unavailable;stopStandard();unavailable=false;GridStream old=session;session=null;
+            if(old!=null){gridStreams.remove(old);old.close();frame.removeView(old.view);}
+            if(had){placeholder.setVisibility(View.VISIBLE);status.setText("Tap to view • preview paused");}
         }
     }
     private final ArrayList<GridStream> gridStreams=new ArrayList<>();
@@ -1097,7 +1125,7 @@ public class MainActivity extends Activity {
             try{
                 final org.videolan.libvlc.MediaPlayer p=new org.videolan.libvlc.MediaPlayer(gridLibrary());player=p;p.attachViews(view,null,false,false);
                 p.setEventListener(event->{if(!active()||player!=p)return;
-                    if(event.type==org.videolan.libvlc.MediaPlayer.Event.Vout){output=event.getVoutCount()>0;if(output){handler.removeCallbacks(timeout);status.setText(preview?"Video preview":"Video output • check picture");if(!preview)state(device,"Grid: video output");}else{status.setText("Waiting for video…");handler.removeCallbacks(timeout);handler.postDelayed(timeout,22000);}}
+                    if(event.type==org.videolan.libvlc.MediaPlayer.Event.Vout){output=event.getVoutCount()>0;if(output){handler.removeCallbacks(timeout);status.setText(preview?"Decoder output • check picture":"Video output • check picture");if(!preview)state(device,"Grid: video output");}else{status.setText("Waiting for video…");handler.removeCallbacks(timeout);handler.postDelayed(timeout,22000);}}
                     else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EncounteredError){boolean hadOutput=output;output=false;handler.removeCallbacks(timeout);handler.post(()->{if(!active()||player!=p)return;if(hadOutput){stop();status.setText("Stream interrupted • reopen");}else timeout.run();});}
                     else if(event.type==org.videolan.libvlc.MediaPlayer.Event.EndReached){boolean hadOutput=output;output=false;handler.removeCallbacks(timeout);handler.post(()->{if(!active()||player!=p)return;if(hadOutput){stop();status.setText("Stream ended • reconnect");}else timeout.run();});}
                 });
