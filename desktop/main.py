@@ -335,5 +335,10 @@ if __name__=="__main__":
         root.update_idletasks()
         for n in (1,4,9,16):
             app.layout(n);root.update_idletasks();assert len(app.grid.winfo_children())==n
-        app.pause_grid();app.toggle();root.update_idletasks();app.toggle();app.close()
+        app.search.set("no-match");root.update_idletasks();assert not app.filtered
+        app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==16
+        app.toggle();root.update_idletasks();assert app.full
+        app.toggle();root.update_idletasks();assert not app.full
+        assert version_tuple("windows-v10.0")==version_tuple(VERSION)
+        app.close()
     else:root.mainloop()
