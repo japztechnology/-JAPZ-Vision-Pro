@@ -433,14 +433,15 @@ public class MainActivity extends Activity {
     void remoteAccessHelp(){
         new AlertDialog.Builder(this).setTitle("Remote NVR access through VPN").setMessage("At the recorder location, configure a trusted router VPN or approved subnet gateway. Connect your phone to that VPN and use the NVR private IP. Direct ONVIF or RTSP does not need a manufacturer cloud account. Platform Access / Hik-Connect does not establish a route for JAPZ. Do not expose recorder service ports directly to the internet.").setPositiveButton("Check NVR IP",(a,b)->checkNvrIp()).setNeutralButton("Direct NVR",(a,b)->directRecorder("")).setNegativeButton("Close",null).show();
     }
-    void directRecorder(String initial){
+    void directRecorder(String initial){directRecorder(initial,"",8);}
+    void directRecorder(String initial,String model,int channels){
         if(!masterOnly()||!signedIn())return;
         LinearLayout f=vertical();f.setPadding(dp(20),dp(8),dp(20),dp(10));
         Spinner brand=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Hikvision / HiLook","Dahua"});brand.setAdapter(choices);f.addView(brand);
-        EditText name=field(f,"Recorder name","Office NVR","",InputType.TYPE_CLASS_TEXT);
+        EditText name=field(f,"Recorder name","Office NVR",model,InputType.TYPE_CLASS_TEXT);
         EditText ip=field(f,"Private NVR IP (LAN / VPN)","10.x.x.x",initial,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText port=field(f,"RTSP port","554","554",InputType.TYPE_CLASS_NUMBER);
-        EditText count=field(f,"Number of channels (1–64)","8","8",InputType.TYPE_CLASS_NUMBER);
+        EditText count=field(f,"Number of channels (1–64)","8",String.valueOf(channels),InputType.TYPE_CLASS_NUMBER);
         EditText user=field(f,"Device username","admin","admin",InputType.TYPE_CLASS_TEXT);
         EditText pw=field(f,"Device password","Password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         CheckBox eye=new CheckBox(this);eye.setText("Show password");eye.setTextColor(WHITE);eye.setOnCheckedChangeListener((v,on)->{pw.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));pw.setSelection(pw.length());});f.addView(eye);
@@ -521,20 +522,44 @@ public class MainActivity extends Activity {
     }
     void discoverOnvif(){
         if(!masterOnly())return;
-        work("Discovering online ONVIF devices on Wi-Fi…",()->{
+        work("Discovering online NVRs and cameras (ONVIF + SADP)…",()->{
             android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
-            android.net.wifi.WifiManager.MulticastLock lock=wifi==null?null:wifi.createMulticastLock("JAPZ-ONVIF");
+            android.net.wifi.WifiManager.MulticastLock lock=wifi==null?null:wifi.createMulticastLock("JAPZ-device-discovery");
             android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
             android.net.Network selectedNetwork=null;
             if(cm!=null)for(android.net.Network n:cm.getAllNetworks()){
                 android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(n);
                 if(caps!=null&&caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)){selectedNetwork=n;break;}
             }
-            try{if(lock!=null)lock.acquire();return Onvif.discover(selectedNetwork);}finally{if(lock!=null&&lock.isHeld())lock.release();}
+            if(selectedNetwork==null)throw new java.io.IOException("Connect to the authorized recorder Wi-Fi first. For routed VPN use Check NVR IP.");
+            android.net.LinkProperties props=cm.getLinkProperties(selectedNetwork);String iface=props==null?null:props.getInterfaceName();
+            java.util.Map<String,Onvif.LocalDevice> found=new java.util.LinkedHashMap<>();
+            try{
+                if(lock!=null)lock.acquire();
+                try{for(String url:Onvif.discover(selectedNetwork)){String host=Uri.parse(url).getHost();if(Onvif.privateIp(host))found.put(host,new Onvif.LocalDevice(host,"ONVIF device","Discovered",url,1,false));}}catch(Exception ignored){}
+                try{for(Onvif.LocalDevice row:Onvif.discoverSadp(selectedNetwork,iface)){Onvif.LocalDevice old=found.get(row.ip);found.put(row.ip,old==null?row:new Onvif.LocalDevice(row.ip,row.model,row.status,old.endpoint,row.count,true));}}catch(Exception ignored){}
+                return new ArrayList<>(found.values());
+            }finally{if(lock!=null&&lock.isHeld())lock.release();}
         },results->{
-            if(results.isEmpty()){new AlertDialog.Builder(this).setTitle("No online ONVIF devices found").setMessage("Discovery broadcasts may not cross subnets. Enable ONVIF on the NVR and check Wi-Fi isolation. Use Check NVR IP for a routed network.").setPositiveButton("Check NVR IP",(a,b)->checkNvrIp()).setNeutralButton("Manual",(a,b)->onvifLogin("http://")).setNegativeButton("Close",null).show();return;}
-            new AlertDialog.Builder(this).setTitle("Online devices — select your device").setItems(results.toArray(new String[0]),(a,b)->onvifLogin(results.get(b))).setNeutralButton("Check NVR IP",(a,b)->checkNvrIp()).setNegativeButton("Cancel",null).show();
+            if(results.isEmpty()){new AlertDialog.Builder(this).setTitle("No online devices found").setMessage("Check Wi-Fi isolation and enable SADP or ONVIF on the NVR. Discovery may not cross subnets; use Check NVR IP for a routed network.").setPositiveButton("Check NVR IP",(a,b)->checkNvrIp()).setNeutralButton("Scan again",(a,b)->discoverOnvif()).setNegativeButton("Close",null).show();return;}
+            LinearLayout list=vertical();list.setPadding(dp(12),dp(8),dp(12),dp(8));ScrollView scroll=new ScrollView(this);scroll.addView(list);
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Online Device ("+results.size()+")").setView(scroll).setNeutralButton("Scan again",(a,b)->discoverOnvif()).setPositiveButton("Check NVR IP",(a,b)->checkNvrIp()).setNegativeButton("Close",null).create();
+            for(Onvif.LocalDevice row:results){
+                LinearLayout line=horizontal();line.setGravity(Gravity.CENTER_VERTICAL);line.setPadding(dp(12),dp(14),dp(12),dp(14));line.setBackground(bg(PANEL,0));
+                TextView icon=txt("▣",24,GOLD);line.addView(icon,lp(dp(42),-2));
+                LinearLayout details=vertical();details.addView(txt(row.ip,18,WHITE));details.addView(txt("Device Type: "+row.model,12,MUTED));line.addView(details,new LinearLayout.LayoutParams(0,-2,1));
+                line.addView(txt(row.status,12,"Active".equals(row.status)?0xff55d68b:GOLD));list.addView(line);gap(list,6);
+                line.setOnClickListener(v->{dialog.dismiss();onlineDeviceDetails(row);});
+            }
+            dialog.show();
         });
+    }
+    void onlineDeviceDetails(Onvif.LocalDevice row){
+        if(!masterOnly()||!signedIn())return;
+        String info=row.model+"\n"+row.ip+"\nStatus: "+row.status+"\n\nLocal discovery does not verify Hik-Connect account ownership. Existing cloud bindings are not modified.";
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Device details").setMessage(info).setPositiveButton(row.sadp?"Connect directly":"Connect ONVIF",(a,v)->{if(row.sadp)directRecorder(row.ip,row.model,row.count);else onvifLogin(row.endpoint);}).setNegativeButton("Close",null);
+        if(row.sadp)b.setNeutralButton("Cloud sharing help",(a,v)->new AlertDialog.Builder(this).setTitle("Hik-Connect cloud sharing").setMessage("If the NVR belongs to an existing Hik-Connect account, ask its owner to share access in the official Hik-Connect app. JAPZ cannot query or change cloud bindings without an approved integration. Direct LAN/VPN access requires the authorized device login.").setPositiveButton("Official sharing help",(x,y)->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.hik-connect.com/views/terms/helpAndroid/Hik%20Sharing%20Device%20to%20Others.html")))).setNegativeButton("Close",null).show());
+        b.show();
     }
     void onvifLogin(String address){if(!masterOnly())return;LinearLayout form=vertical();form.setPadding(dp(20),dp(10),dp(20),dp(10));EditText url=field(form,"ONVIF device service URL","http://IP/onvif/device_service",address,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);EditText user=field(form,"ONVIF username","admin","",InputType.TYPE_CLASS_TEXT);EditText pass=field(form,"ONVIF password","Device password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);CheckBox reveal=new CheckBox(this);reveal.setText("Show password");reveal.setTextColor(WHITE);reveal.setOnCheckedChangeListener((v,on)->{pass.setInputType(InputType.TYPE_CLASS_TEXT|(on?InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD));pass.setSelection(pass.length());});form.addView(reveal);form.addView(txt("Use an authorized device account. HTTPS or trusted LAN/VPN recommended. Enable ONVIF on the recorder first.",12,MUTED));ScrollView scroll=new ScrollView(this);scroll.addView(form);new AlertDialog.Builder(this).setTitle("Connect camera / NVR").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Connect",(a,b)->{String u=url.getText().toString().trim(),n=user.getText().toString(),pw=pass.getText().toString();work("Connecting to ONVIF services…",()->{Onvif c=new Onvif(u,n,pw);c.connect();return c;},this::onvifMenu);}).show();}
     void onvifMenu(Onvif c){if(!masterOnly())return;new AlertDialog.Builder(this).setTitle("ONVIF device • "+c.endpoint.getHost()).setItems(new String[]{"Preview live channels & add","Browse recordings (experimental)"},(a,b)->{if(b==0)work("Reading available profiles…",c::profiles,entries->previewProfiles(c,entries));else work("Reading recorder recordings…",c::recordings,entries->chooseRecording(c,entries));}).setNegativeButton("Close",null).show();}

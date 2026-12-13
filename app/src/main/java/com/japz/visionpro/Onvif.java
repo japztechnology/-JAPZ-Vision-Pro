@@ -65,6 +65,43 @@ final class Onvif {
         String msg="<s:Envelope xmlns:s='http://www.w3.org/2003/05/soap-envelope' xmlns:a='http://schemas.xmlsoap.org/ws/2004/08/addressing' xmlns:d='http://schemas.xmlsoap.org/ws/2005/04/discovery' xmlns:dn='http://www.onvif.org/ver10/network/wsdl' xmlns:tds='http://www.onvif.org/ver10/device/wsdl'><s:Header><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID><a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To><a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action></s:Header><s:Body><d:Probe>"+(kind.isEmpty()?"":"<d:Types>"+kind+"</d:Types>")+"</d:Probe></s:Body></s:Envelope>";
         return msg.getBytes(StandardCharsets.UTF_8);
     }
+    static final class LocalDevice {
+        final String ip,model,status,endpoint;final int count;final boolean sadp;
+        LocalDevice(String i,String m,String s,String e,int c,boolean h){ip=i;model=m;status=s;endpoint=e;count=c;sadp=h;}
+    }
+    static int positive(String text,int fallback,int max){try{int n=Integer.parseInt(text);return n>0&&n<=max?n:fallback;}catch(Exception e){return fallback;}}
+    static LocalDevice parseSadp(byte[] raw,String peer,String id){
+        if(!privateIp(peer))return null;
+        try{
+            Document d=parse(raw);if(!"ProbeMatch".equals(d.getDocumentElement().getLocalName())||!id.equalsIgnoreCase(first(d,"Uuid"))||!"inquiry".equalsIgnoreCase(first(d,"Types")))return null;
+            String ip=first(d,"IPv4Address");if(ip.isEmpty())ip=first(d,"Ipv4Address");
+            if(!peer.equals(ip)||!privateIp(ip))return null;
+            String model=first(d,"DeviceDescription");if(model.isEmpty())return null;model=model.substring(0,Math.min(100,model.length()));
+            String active=first(d,"Activated");
+            String state="true".equalsIgnoreCase(active)?"Active":"false".equalsIgnoreCase(active)?"Inactive":"Activation unknown";
+            int count=Math.max(1,Math.min(64,positive(first(d,"DigitalChannelNum"),0,1024)+positive(first(d,"AnalogChannelNum"),0,1024)));
+            return new LocalDevice(ip,model,state,"http://"+ip+":"+positive(first(d,"HttpPort"),80,65535)+"/onvif/device_service",count,true);
+        }catch(Exception ignored){return null;}
+    }
+    static List<LocalDevice> discoverSadp(android.net.Network network,String iface)throws Exception{
+        Map<String,LocalDevice> results=new LinkedHashMap<>();
+        String id=UUID.randomUUID().toString().toUpperCase(Locale.ROOT);
+        byte[] request=("<Probe><Uuid>"+id+"</Uuid><Types>inquiry</Types></Probe>").getBytes(StandardCharsets.UTF_8);
+        InetAddress group=InetAddress.getByName("239.255.255.250");
+        try(MulticastSocket sock=new MulticastSocket(null)){
+            sock.setReuseAddress(true);sock.bind(new InetSocketAddress(37020));if(network!=null)network.bindSocket(sock);
+            NetworkInterface nic=iface==null?null:NetworkInterface.getByName(iface);
+            if(nic!=null){sock.setNetworkInterface(nic);sock.joinGroup(new InetSocketAddress(group,37020),nic);}
+            else sock.joinGroup(group);
+            sock.setTimeToLive(1);sock.setSoTimeout(350);sock.send(new DatagramPacket(request,request.length,group,37020));
+            long end=android.os.SystemClock.elapsedRealtime()+3500;
+            while(android.os.SystemClock.elapsedRealtime()<end&&results.size()<128){
+                byte[] buffer=new byte[32768];DatagramPacket packet=new DatagramPacket(buffer,buffer.length);
+                try{sock.receive(packet);LocalDevice row=parseSadp(Arrays.copyOf(buffer,packet.getLength()),packet.getAddress().getHostAddress(),id);if(row!=null)results.put(row.ip,row);}catch(SocketTimeoutException ignored){}
+            }
+        }
+        return new ArrayList<>(results.values());
+    }
     static List<String> discover(android.net.Network network) throws Exception {
         Set<String> result=new LinkedHashSet<>();
         try(MulticastSocket socket=new MulticastSocket()){
