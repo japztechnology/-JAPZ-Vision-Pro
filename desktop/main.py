@@ -20,7 +20,7 @@ import hik_sdk
 BG="#090909"; PANEL="#171719"; GOLD="#eac260"; WHITE="#f5f3ee"; MUTED="#b2b0ab"; LINE="#51452e"; LIVE="#72d7a5"
 ROOT=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"JAPZ Vision Pro"
 STORE=ROOT/"devices.dpapi"
-VERSION="10.24"
+VERSION="10.25"
 REPO="japztechnology/-JAPZ-Vision-Pro"
 UPDATE_ASSET="JAPZ-Vision-Pro-Windows.exe"
 LAYOUTS=(1,4,9,16,25,36,64)
@@ -879,6 +879,12 @@ class Login:
         try:self.root.after_cancel(self.poll_id)
         except tk.TclError:pass
         self.root.destroy()
+def own_server_profiles(ip,count,username,password,label):
+    if ip!="10.66.0.1" or not 1<=count<=64 or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}",username) or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}",password):
+        raise ValueError("Invalid JAPZ server settings")
+    base="rtsp://"+ip+":8554"
+    return [{"name":"Channel "+str(i),"group":(label or "JAPZ Own Server")+" ("+ip+")","url":onvif_local.stream_url(base+"/ch"+str(i)+"/main",ip,username,password),"sub":onvif_local.stream_url(base+"/ch"+str(i)+"/sub",ip,username,password),"source":str(i),"resolution":"Preview to verify","ip":ip,"manufacturer":"JAPZ Own Server"} for i in range(1,count+1)]
+
 class DiscoveryWizard:
     def __init__(self,app):
         self.app=app;self.closed=False;self.busy=False;self.cancel=threading.Event();self.events=queue.Queue();self.found=[];self.rows=[];self.preview=None;self.preview_index=None;self.verified=set();self.job=None;self.adapters=[];self.adapter_index=0;self.adapter_loading=False;self.screen="manager";self.sdk_folder=None;self.add_another=False;self.import_group=True;self.auto_refresh=True;self.next_refresh=time.monotonic()+60;self.refreshing=False
@@ -920,6 +926,7 @@ class DiscoveryWizard:
         ttk.Button(nav,text="Online devices",command=self.scan).pack(fill="x",padx=8,pady=3)
         ttk.Button(nav,text="Check NVR IP",command=self.check_ip).pack(fill="x",padx=8,pady=3)
         ttk.Button(nav,text="Manual RTSP",command=self.manual).pack(fill="x",padx=8,pady=3)
+        ttk.Button(nav,text="JAPZ Own Server",command=self.own_server).pack(fill="x",padx=8,pady=3)
         tk.Label(nav,text="Private LAN / VPN\nAuthorized devices only",bg=PANEL,fg=MUTED,justify="left",wraplength=145).pack(side="bottom",anchor="w",padx=10,pady=12)
         main=tk.Frame(shell,bg=BG);main.pack(side="left",fill="both",expand=True)
         panes=tk.PanedWindow(main,orient="vertical",bg="#947332",sashwidth=5,showhandle=False,bd=0);panes.pack(fill="both",expand=True)
@@ -1028,6 +1035,10 @@ class DiscoveryWizard:
             try:self.events.put(("ipcheck",(ip,onvif_local.check_device_ip(ip,self.cancel))))
             except Exception:self.events.put(("error","Device IP check failed."))
         threading.Thread(target=work,daemon=True).start()
+    def own_server(self):
+        if self.busy:return
+        self.credentials(None)
+        self.method.current(4);self.change_method()
     def manual(self):
         if self.busy:return
         self.close();self.app.edit(manual=True)
@@ -1043,7 +1054,7 @@ class DiscoveryWizard:
         tk.Label(self.content,text="Local LAN or remote VPN: enter the recorder IP and choose its actual protocol. Port 8000 is Hikvision SDK; RTSP is usually 554.",bg=BG,fg=MUTED,wraplength=850,justify="left").pack(anchor="w",pady=(0,8))
         form=tk.Frame(self.content,bg=PANEL,padx=18,pady=12,highlightbackground=LINE,highlightthickness=1);form.pack(fill="x");form.columnconfigure(1,weight=1)
         tk.Label(form,text="Adding mode",bg=PANEL,fg=GOLD).grid(row=0,column=0,sticky="w",padx=(0,14),pady=5)
-        self.method=ttk.Combobox(form,state="readonly",values=("ONVIF (HTTP / HTTPS)","Hikvision / HiLook (RTSP)","Dahua (RTSP)","Hikvision SDK (8000 login + RTSP video)"),font=("Segoe UI",12));self.method.grid(row=0,column=1,sticky="ew",pady=5)
+        self.method=ttk.Combobox(form,state="readonly",values=("ONVIF (HTTP / HTTPS)","Hikvision / HiLook (RTSP)","Dahua (RTSP)","Hikvision SDK (8000 login + RTSP video)","JAPZ Own Server (WireGuard)"),font=("Segoe UI",12));self.method.grid(row=0,column=1,sticky="ew",pady=5)
         self.method.current(0)
         self.entries={}
         fields=[("name","Device name",device["name"] if device and device.get("kind")!="Candidate" else ""),("ip","IP address",device["ip"] if device else ""),("port","Service port",str(urlsplit(device["endpoint"]).port or (443 if device["endpoint"].startswith("https:") else 80)) if device else "80"),("username","User name","admin"),("password","Password",""),("count","Number of channels",str(device.get("count",1)) if device else "1"),("rtsp","RTSP video port","554")]
@@ -1071,8 +1082,12 @@ class DiscoveryWizard:
         self.action("Cancel",self.show_scan,side="left");self.action("Add and new",lambda:self.connect_method(True));self.action("Add / preview",self.connect_method,True)
         self.status.config(text="ONVIF uses the web service port (usually 80/443). Direct RTSP usually uses 554. Enter the device's own credentials.")
     def change_method(self):
-        mode=self.method.current();vendor=mode in (1,2);entry=self.entries["port"];entry.delete(0,"end");entry.insert(0,str((self.device or {}).get("sdk_port",8000)) if mode==3 else "554" if vendor else ("443" if self.secure.get() else "80"))
+        mode=self.method.current();vendor=mode in (1,2,4);entry=self.entries["port"];entry.delete(0,"end");entry.insert(0,str((self.device or {}).get("sdk_port",8000)) if mode==3 else "8554" if mode==4 else "554" if vendor else ("443" if self.secure.get() else "80"))
         self.port_label.config(text="SDK port" if mode==3 else "RTSP port" if vendor else "ONVIF port")
+        if mode==4:
+            for key,value in (("ip","10.66.0.1"),("username","japzviewer"),("password",""),("rtsp","8554")):
+                self.entries[key].delete(0,"end");self.entries[key].insert(0,value)
+            self.status.config(text="Connect your WireGuard VPN first. Enter the gateway password, not the NVR password. Preview a channel before saving.");return
         self.status.config(text="SDK mode authenticates on the SDK port and uses RTSP for video. Select the official 64-bit SDK folder." if mode==3 else "Direct RTSP: enter the actual channel count; preview verifies video." if vendor else "ONVIF: enable the service and use an authorized ONVIF account.")
     def find_rtsp_port(self):
         if self.busy:return
@@ -1119,6 +1134,7 @@ class DiscoveryWizard:
         self.add_another=another;self.import_group=self.group_choice.get()
         if self.method.current()==0:self.load_channels()
         elif self.method.current()==3:self.sdk_connect()
+        elif self.method.current()==4:self.gateway_connect()
         else:self.vendor_connect()
     def sdk_connect(self):
         data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
@@ -1142,6 +1158,15 @@ class DiscoveryWizard:
             except hik_sdk.SDKError as e:self.events.put(("error",str(e)))
             except Exception:self.events.put(("error","SDK connection failed. Verify the official SDK installation and recorder compatibility."))
         threading.Thread(target=work,daemon=True).start()
+    def gateway_connect(self):
+        data={k:e.get() for k,e in self.entries.items()}
+        try:
+            if int(data["port"])!=8554:raise ValueError()
+            rows=own_server_profiles(data["ip"].strip(),int(data["count"]),data["username"].strip(),data["password"],data["name"].strip())
+        except ValueError:self.status.config(text="Enter server 10.66.0.1, port 8554, 1–64 channels and the authorized gateway login.");return
+        self.rows=rows;self.verified=set()
+        self.entries["password"].delete(0,"end");self.channels()
+        self.status.config(text="JAPZ Own Server channels configured. Preview actual video before saving. A running gateway and VPN are required.")
     def vendor_connect(self):
         if self.busy:return
         data={k:e.get() for k,e in self.entries.items()};ip=onvif_local.local_ip(data["ip"].strip())
@@ -1666,7 +1691,10 @@ if __name__=="__main__":
         app.search.set("");app.pause_grid();assert len(app.grid.winfo_children())==64
         app.toggle();root.update_idletasks();assert app.full
         app.toggle();root.update_idletasks();assert not app.full
-        assert version_tuple("windows-v10.24")==version_tuple(VERSION)
+        assert version_tuple("windows-v10.25")==version_tuple(VERSION)
+        gateway=own_server_profiles("10.66.0.1",64,"japzviewer","abcdefghijklmnop","Office")
+        assert len(gateway)==64 and gateway[63]["url"].endswith("/ch64/main") and gateway[0]["sub"].endswith("/ch1/sub")
+        assert urlsplit(gateway[0]["sub"]).username=="japzviewer"
         sample=b"<ProbeMatch><Uuid>test</Uuid><Types>inquiry</Types><IPv4Address>10.0.0.2</IPv4Address><DeviceDescription>Test NVR</DeviceDescription><Activated>true</Activated><DigitalChannelNum>64</DigitalChannelNum></ProbeMatch>"
         assert onvif_local.sadp_response(sample,"10.0.0.2","test")["count"]==64
         assert onvif_local.sadp_response(sample,"10.0.0.3","test") is None
